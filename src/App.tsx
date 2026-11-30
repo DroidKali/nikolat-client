@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { HashRouter, Routes, Route } from 'react-router-dom'
 import { Layout } from '@/components/Layout'
 import { DeviceProvider } from '@/lib/hooks/useDevice'
 import { DevicePage } from '@/pages/DevicePage'
@@ -11,7 +11,7 @@ import { SettingsPage } from '@/pages/SettingsPage'
 export default function App() {
   return (
     <DeviceProvider>
-      <BrowserRouter>
+      <HashRouter>
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<DevicePage />} />
@@ -22,7 +22,7 @@ export default function App() {
             <Route path="settings" element={<SettingsPage />} />
           </Route>
         </Routes>
-      </BrowserRouter>
+      </HashRouter>
     </DeviceProvider>
   )
 }
