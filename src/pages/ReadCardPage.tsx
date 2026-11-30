@@ -90,14 +90,14 @@ export function ReadCardPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {!connected && (
-        <div className="flex flex-col items-center py-20 text-[var(--text-muted)]">
+        <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />
           <span className="mt-4 text-sm">Connect a device first</span>
         </div>
       )}
 
       {connected && !tagInfo && (
-        <div className="flex flex-col items-center py-20 text-[var(--text-muted)]">
+        <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />
           <span className="mt-4 text-sm">No tag detected</span>
           <button
@@ -112,7 +112,7 @@ export function ReadCardPage() {
       {connected && tagInfo && (
         <>
           {/* Tag info */}
-          <div className="grid grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3">
             {[
               { label: 'UID', value: tagInfo.uid },
               { label: 'ATQA', value: tagInfo.atqa },
@@ -134,38 +134,38 @@ export function ReadCardPage() {
           )}
 
           {/* Controls */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
               onClick={() => { handleRead() }}
               disabled={reading}
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
             >
               {reading ? <CreditCard size={16} className="animate-pulse" /> : <Play size={16} />}
-              {reading ? `Reading... ${progress}%` : 'Read All'}
+              {reading ? `${progress}%` : 'Read All'}
             </button>
 
             {data && (
               <>
                 <button
                   onClick={handleExport}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors text-sm text-[var(--text-dim)]"
+                  className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors text-sm text-[var(--text-dim)]"
                 >
                   <Download size={16} />
-                  Export
+                  <span className="hidden sm:inline">Export</span>
                 </button>
                 <button
                   onClick={() => { handleSave() }}
                   disabled={saved}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--success)]/50 transition-colors text-sm text-[var(--text-dim)] disabled:opacity-50"
+                  className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--success)]/50 transition-colors text-sm text-[var(--text-dim)] disabled:opacity-50"
                 >
                   <Save size={16} />
-                  {saved ? 'Saved' : 'Save to Wallet'}
+                  <span className="hidden sm:inline">{saved ? 'Saved' : 'Save'}</span>
                 </button>
               </>
             )}
 
             {reading && (
-              <div className="flex-1 h-1.5 bg-[var(--border)] rounded-full overflow-hidden">
+              <div className="w-full sm:flex-1 h-1.5 bg-[var(--border)] rounded-full overflow-hidden">
                 <div
                   className="h-full bg-[var(--primary)] rounded-full transition-all duration-200"
                   style={{ width: `${progress}%` }}
@@ -178,7 +178,7 @@ export function ReadCardPage() {
           {data && <HexViewer data={data} />}
 
           {!data && !reading && (
-            <div className="flex flex-col items-center py-20 text-[var(--text-muted)]">
+            <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
               <CreditCard size={48} strokeWidth={1} />
               <span className="mt-4 text-sm">Place tag on reader</span>
             </div>

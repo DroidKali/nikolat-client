@@ -23,7 +23,7 @@ function KeyCell({ value, onClick, inProgress }: { value: string | null; onClick
   return (
     <button
       onClick={onClick}
-      className={`${bg} ${textColor} border rounded px-1.5 py-0.5 text-[10px] font-mono hover:brightness-125 transition-all min-w-[80px] text-center truncate`}
+      className={`${bg} ${textColor} border rounded px-1 sm:px-1.5 py-0.5 text-[10px] font-mono hover:brightness-125 transition-all min-w-[68px] sm:min-w-[80px] text-center truncate`}
       title={value ?? 'Unknown'}
     >
       {value ?? '????????????'}

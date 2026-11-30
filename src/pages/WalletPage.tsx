@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { Search, Upload, Download, Trash2, CreditCard, Edit3, Check, X } from 'lucide-react'
+import { Search, Upload, Download, Trash2, CreditCard, Edit3, Check, X, ChevronLeft } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { wallet } from '@/lib/wallet/store'
 import { TagType } from '@/lib/types'
@@ -104,142 +104,160 @@ export function WalletPage() {
     }
   }, [selectedDump, exportFormat])
 
-  return (
-    <div className="flex gap-6 h-[calc(100vh-7rem)]">
-      {/* Left: list */}
-      <div className="w-80 flex-shrink-0 flex flex-col">
-        {/* Search + actions */}
-        <div className="flex items-center gap-2 mb-3">
-          <div className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
-            <Search size={14} className="text-[var(--text-muted)]" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter..."
-              className="flex-1 bg-transparent text-sm outline-none text-[var(--text)] placeholder-[var(--text-muted)]"
-            />
-          </div>
-          <button
-            onClick={handleImport}
-            className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors"
-            title="Import"
-          >
-            <Upload size={14} className="text-[var(--text-dim)]" />
-          </button>
+  const listPanel = (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-2 mb-3">
+        <div className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
+          <Search size={14} className="text-[var(--text-muted)]" />
           <input
-            ref={fileRef}
-            type="file"
-            accept=".bin,.json,.eml,.mct"
-            className="hidden"
-            onChange={handleFileChange}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter..."
+            className="flex-1 bg-transparent text-sm outline-none text-[var(--text)] placeholder-[var(--text-muted)]"
           />
         </div>
-
-        {/* Dump list */}
-        <div className="flex-1 overflow-y-auto space-y-1">
-          {loading && (
-            <div className="text-center py-12 text-[var(--text-muted)] text-sm">Loading...</div>
-          )}
-          {!loading && filtered.map(d => (
-            <div
-              key={d.id}
-              onClick={() => setSelected(d.id)}
-              className={`group flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors border ${
-                selected === d.id
-                  ? 'bg-[var(--primary)]/10 border-[var(--primary)]/30'
-                  : 'bg-[var(--bg-surface)] border-transparent hover:bg-[var(--bg-elevated)]'
-              }`}
-            >
-              <div className="min-w-0">
-                {renaming === d.id ? (
-                  <div className="flex items-center gap-1">
-                    <input
-                      value={renameValue}
-                      onChange={(e) => setRenameValue(e.target.value)}
-                      className="bg-[var(--bg-deep)] border border-[var(--primary)] rounded px-1.5 py-0.5 text-xs font-semibold outline-none w-28"
-                      onKeyDown={(e) => { if (e.key === 'Enter') commitRename() }}
-                      autoFocus
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    <button onClick={(e) => { e.stopPropagation(); commitRename() }} className="text-[var(--success)]">
-                      <Check size={12} />
-                    </button>
-                    <button onClick={(e) => { e.stopPropagation(); setRenaming(null) }} className="text-[var(--error)]">
-                      <X size={12} />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-sm font-semibold truncate">{d.name}</div>
-                )}
-                <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-[10px] font-mono text-[var(--text-muted)]">{d.uid}</span>
-                  <span className="text-[10px] px-1 py-px rounded bg-[var(--accent)]/15 text-[var(--accent)]">
-                    {tagTypeLabels[d.tagType]}
-                  </span>
-                </div>
-                <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{formatDate(d.updatedAt)}</div>
-              </div>
-              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button
-                  onClick={(e) => { e.stopPropagation(); startRename(d) }}
-                  className="p-1 rounded hover:bg-[var(--bg-deep)]"
-                >
-                  <Edit3 size={12} className="text-[var(--text-muted)]" />
-                </button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); handleDelete(d.id) }}
-                  className="p-1 rounded hover:bg-[var(--error)]/10"
-                >
-                  <Trash2 size={12} className="text-[var(--error)]/60" />
-                </button>
-              </div>
-            </div>
-          ))}
-          {!loading && filtered.length === 0 && (
-            <div className="text-center py-12 text-[var(--text-muted)] text-sm">No dumps</div>
-          )}
-        </div>
+        <button
+          onClick={handleImport}
+          className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors"
+          title="Import"
+        >
+          <Upload size={14} className="text-[var(--text-dim)]" />
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".bin,.json,.eml,.mct"
+          className="hidden"
+          onChange={handleFileChange}
+        />
       </div>
 
-      {/* Right: detail */}
-      <div className="flex-1 min-w-0 overflow-auto">
-        {selectedDump ? (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-lg font-semibold">{selectedDump.name}</div>
-                <div className="text-xs text-[var(--text-muted)] font-mono mt-0.5">
-                  {selectedDump.uid} · {selectedDump.sectorCount} sectors
+      <div className="flex-1 overflow-y-auto space-y-1">
+        {loading && (
+          <div className="text-center py-12 text-[var(--text-muted)] text-sm">Loading...</div>
+        )}
+        {!loading && filtered.map(d => (
+          <div
+            key={d.id}
+            onClick={() => setSelected(d.id)}
+            className={`group flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors border ${
+              selected === d.id
+                ? 'bg-[var(--primary)]/10 border-[var(--primary)]/30'
+                : 'bg-[var(--bg-surface)] border-transparent hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            <div className="min-w-0">
+              {renaming === d.id ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    className="bg-[var(--bg-deep)] border border-[var(--primary)] rounded px-1.5 py-0.5 text-xs font-semibold outline-none w-28"
+                    onKeyDown={(e) => { if (e.key === 'Enter') commitRename() }}
+                    autoFocus
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                  <button onClick={(e) => { e.stopPropagation(); commitRename() }} className="text-[var(--success)]">
+                    <Check size={12} />
+                  </button>
+                  <button onClick={(e) => { e.stopPropagation(); setRenaming(null) }} className="text-[var(--error)]">
+                    <X size={12} />
+                  </button>
                 </div>
+              ) : (
+                <div className="text-sm font-semibold truncate">{d.name}</div>
+              )}
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">{d.uid}</span>
+                <span className="text-[10px] px-1 py-px rounded bg-[var(--accent)]/15 text-[var(--accent)]">
+                  {tagTypeLabels[d.tagType]}
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <select
-                  value={exportFormat}
-                  onChange={(e) => setExportFormat(e.target.value as 'json' | 'bin' | 'eml')}
-                  className="px-2 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-xs text-[var(--text)] outline-none"
-                >
-                  <option value="json">JSON</option>
-                  <option value="bin">BIN</option>
-                  <option value="eml">EML</option>
-                </select>
-                <button
-                  onClick={() => { handleExport() }}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-sm text-[var(--text-dim)] transition-colors"
-                >
-                  <Download size={14} />
-                  Export
-                </button>
-              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{formatDate(d.updatedAt)}</div>
             </div>
-            <HexViewer data={selectedDump.data} editable />
+            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 sm:transition-opacity">
+              <button
+                onClick={(e) => { e.stopPropagation(); startRename(d) }}
+                className="p-1 rounded hover:bg-[var(--bg-deep)]"
+              >
+                <Edit3 size={12} className="text-[var(--text-muted)]" />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDelete(d.id) }}
+                className="p-1 rounded hover:bg-[var(--error)]/10"
+              >
+                <Trash2 size={12} className="text-[var(--error)]/60" />
+              </button>
+            </div>
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
-            <CreditCard size={48} strokeWidth={1} />
-            <span className="mt-4 text-sm">Select a dump</span>
-          </div>
+        ))}
+        {!loading && filtered.length === 0 && (
+          <div className="text-center py-12 text-[var(--text-muted)] text-sm">No dumps</div>
         )}
       </div>
     </div>
+  )
+
+  const detailPanel = selectedDump ? (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <button
+            onClick={() => setSelected(null)}
+            className="sm:hidden flex items-center gap-1 text-xs text-[var(--primary)] mb-2"
+          >
+            <ChevronLeft size={14} />
+            Back
+          </button>
+          <div className="text-lg font-semibold truncate">{selectedDump.name}</div>
+          <div className="text-xs text-[var(--text-muted)] font-mono mt-0.5">
+            {selectedDump.uid} · {selectedDump.sectorCount} sectors
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <select
+            value={exportFormat}
+            onChange={(e) => setExportFormat(e.target.value as 'json' | 'bin' | 'eml')}
+            className="px-2 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-xs text-[var(--text)] outline-none"
+          >
+            <option value="json">JSON</option>
+            <option value="bin">BIN</option>
+            <option value="eml">EML</option>
+          </select>
+          <button
+            onClick={() => { handleExport() }}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-sm text-[var(--text-dim)] transition-colors"
+          >
+            <Download size={14} />
+            <span className="hidden sm:inline">Export</span>
+          </button>
+        </div>
+      </div>
+      <HexViewer data={selectedDump.data} editable />
+    </div>
+  ) : (
+    <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+      <CreditCard size={48} strokeWidth={1} />
+      <span className="mt-4 text-sm">Select a dump</span>
+    </div>
+  )
+
+  return (
+    <>
+      {/* Desktop: side by side */}
+      <div className="hidden sm:flex gap-6 h-[calc(100vh-7rem)]">
+        <div className="w-80 flex-shrink-0">{listPanel}</div>
+        <div className="flex-1 min-w-0 overflow-auto">{detailPanel}</div>
+      </div>
+
+      {/* Mobile: list/detail toggle */}
+      <div className="sm:hidden h-[calc(100dvh-7.5rem)]">
+        {selected && selectedDump ? (
+          <div className="h-full overflow-auto">{detailPanel}</div>
+        ) : (
+          listPanel
+        )}
+      </div>
+    </>
   )
 }

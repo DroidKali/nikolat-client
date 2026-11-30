@@ -67,7 +67,7 @@ export function DevicePage() {
             <Nfc size={16} className="text-[var(--accent)]" />
             <span className="text-sm font-semibold">Tag Detected</span>
           </div>
-          <div className="grid grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[
               { label: 'UID', value: tagInfo.uid },
               { label: 'ATQA', value: tagInfo.atqa },
@@ -120,7 +120,7 @@ export function DevicePage() {
       )}
 
       {!connected && !connecting && (
-        <div className="flex flex-col items-center py-16 text-[var(--text-muted)]">
+        <div className="flex flex-col items-center py-10 sm:py-16 text-[var(--text-muted)]">
           <BluetoothOff size={48} strokeWidth={1} />
           <span className="mt-4 text-sm">Connect a NikolaT device via Bluetooth</span>
         </div>

@@ -49,10 +49,10 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
       <table className="w-full text-xs font-mono-tight">
         <thead>
           <tr className="bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-            <th className="px-3 py-2 text-left w-12">Blk</th>
-            <th className="px-3 py-2 text-left w-16">Sec</th>
-            <th className="px-3 py-2 text-left">Hex Data</th>
-            <th className="px-3 py-2 text-left w-40">ASCII</th>
+            <th className="px-2 sm:px-3 py-2 text-left w-10 sm:w-12">Blk</th>
+            <th className="px-2 sm:px-3 py-2 text-left w-12 sm:w-16">Sec</th>
+            <th className="px-2 sm:px-3 py-2 text-left">Hex</th>
+            <th className="px-3 py-2 text-left w-40 hidden sm:table-cell">ASCII</th>
           </tr>
         </thead>
         <tbody>
@@ -82,13 +82,13 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
                   key={cellKey}
                   className={`${rowBg} border-t border-[var(--border)]/50 hover:bg-[var(--bg-elevated)] transition-colors`}
                 >
-                  <td className="px-3 py-1 text-[var(--text-muted)]">{blkNum.toString().padStart(3, '0')}</td>
-                  <td className="px-3 py-1 text-[var(--text-muted)]">
+                  <td className="px-2 sm:px-3 py-1 text-[var(--text-muted)]">{blkNum.toString().padStart(3, '0')}</td>
+                  <td className="px-2 sm:px-3 py-1 text-[var(--text-muted)]">
                     {blockIdx === 0 && (
                       <span className="text-[var(--accent)] font-semibold">S{sector.toString().padStart(2, '0')}</span>
                     )}
                   </td>
-                  <td className="px-3 py-1">
+                  <td className="px-2 sm:px-3 py-1">
                     {editingCell === cellKey ? (
                       <input
                         className="bg-[var(--bg-deep)] border border-[var(--primary)] rounded px-2 py-0.5 text-xs text-[var(--primary)] w-full font-mono outline-none"
@@ -110,7 +110,7 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-1 text-[var(--text-muted)]">{hexToAscii(hex)}</td>
+                  <td className="px-3 py-1 text-[var(--text-muted)] hidden sm:table-cell">{hexToAscii(hex)}</td>
                 </tr>
               )
             })
