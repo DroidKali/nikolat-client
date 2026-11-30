@@ -14,7 +14,7 @@ import {
 } from '@/lib/protocol/parser'
 
 const attackOptions = [
-  { value: 'auto', label: 'Auto' },
+  { value: 'auto', label: '自动' },
   { value: AttackType.DARKSIDE, label: 'Darkside' },
   { value: AttackType.NESTED, label: 'Nested' },
   { value: AttackType.STATIC_NESTED, label: 'Static Nested' },
@@ -56,12 +56,11 @@ export function KeyCrackPage() {
     setKeyMap(initKeyMap(tagInfo.sectorCount))
     setInProgress(new Set())
 
-    addLog(mkLog('info', 'Starting key recovery...'))
-    addLog(mkLog('info', `Strategy: ${strategy}`))
-    addLog(mkLog('info', `Tag: ${tagInfo.uid} (${tagInfo.sectorCount} sectors)`))
+    addLog(mkLog('info', '开始密钥恢复...'))
+    addLog(mkLog('info', `策略: ${strategy}`))
+    addLog(mkLog('info', `标签: ${tagInfo.uid} (${tagInfo.sectorCount} 扇区)`))
 
-    // Phase 1: fchk dictionary attack
-    addLog(mkLog('info', `Trying ${DEFAULT_KEYS.length} default keys (fchk)...`))
+    addLog(mkLog('info', `尝试 ${DEFAULT_KEYS.length} 个默认密钥 (fchk)...`))
     try {
       const sectors = Array.from({ length: tagInfo.sectorCount }, (_, i) => i)
       setInProgress(new Set(sectors))
@@ -76,20 +75,18 @@ export function KeyCrackPage() {
       setKeyMap(fchkResult)
       setInProgress(new Set())
 
-      addLog(mkLog('success', `Dictionary: ${foundCount}/${tagInfo.sectorCount * 2} keys found`))
+      addLog(mkLog('success', `字典攻击: 找到 ${foundCount}/${tagInfo.sectorCount * 2} 个密钥`))
 
-      // Check if all keys found
       const allFound = sectors.every(s => fchkResult[s].keyA && fchkResult[s].keyB)
       if (allFound) {
-        addLog(mkLog('success', `All ${tagInfo.sectorCount * 2} keys recovered.`))
+        addLog(mkLog('success', `全部 ${tagInfo.sectorCount * 2} 个密钥已恢复`))
         setRunning(false)
         return
       }
 
-      // Try to read Key B via Key A (access bits may allow it)
       const sectorsWithKeyA = sectors.filter(s => fchkResult[s].keyA && !fchkResult[s].keyB)
       if (sectorsWithKeyA.length > 0) {
-        addLog(mkLog('info', `Trying to read Key B via Key A for ${sectorsWithKeyA.length} sectors...`))
+        addLog(mkLog('info', `尝试通过 Key A 读取 ${sectorsWithKeyA.length} 个扇区的 Key B...`))
         try {
           const updated = await device.tryReadKeyBByKeyA(fchkResult)
           setKeyMap(updated)
@@ -98,7 +95,7 @@ export function KeyCrackPage() {
             if (updated[s].keyB) extraFound++
           }
           if (extraFound > 0) {
-            addLog(mkLog('success', `Recovered ${extraFound} Key B via Key A access bits`))
+            addLog(mkLog('success', `通过访问位恢复了 ${extraFound} 个 Key B`))
           }
         } catch {
           // non-critical
@@ -106,30 +103,28 @@ export function KeyCrackPage() {
       }
 
       if (abortRef.current) {
-        addLog(mkLog('warn', 'Attack stopped by user.'))
+        addLog(mkLog('warn', '用户已停止攻击'))
         setRunning(false)
         return
       }
 
-      // Phase 2: Find a known key to use as source for nested/darkside
       const knownSector = sectors.find(s => fchkResult[s].keyA || fchkResult[s].keyB)
 
       if (knownSector === undefined) {
-        // No known keys — need darkside attack
         if (strategy !== 'auto' && strategy !== AttackType.DARKSIDE) {
-          addLog(mkLog('error', 'No known key found. Darkside attack needed but not selected.'))
+          addLog(mkLog('error', '无已知密钥，需要 Darkside 攻击但未选择该策略'))
           setRunning(false)
           return
         }
 
-        addLog(mkLog('info', 'No known keys. Starting darkside attack...'))
+        addLog(mkLog('info', '无已知密钥，启动 Darkside 攻击...'))
         try {
           setInProgress(new Set([0]))
           const dsData: DarksideData = { uid: 0, keyA: true, block: 0, cores: [] }
           for (let attempt = 0; attempt < 8 && !abortRef.current; attempt++) {
             const dsResp = await device.collectDarkside(0, 0x60, attempt === 0 ? 1 : 0, 15)
             if (!dsResp.data || dsResp.data.length < 32) {
-              addLog(mkLog('warn', `Darkside round ${attempt + 1}: no data`))
+              addLog(mkLog('warn', `Darkside 第 ${attempt + 1} 轮: 无数据`))
               continue
             }
             const parsed = parseDarkside(dsResp.data)
@@ -141,48 +136,47 @@ export function KeyCrackPage() {
               nr: parsed.nr,
               ar: parsed.ar,
             })
-            addLog(mkLog('info', `Darkside round ${attempt + 1}: nonce collected`))
+            addLog(mkLog('info', `Darkside 第 ${attempt + 1} 轮: nonce 已采集`))
           }
 
           if (dsData.cores.length > 0) {
-            addLog(mkLog('info', `Solving darkside (${dsData.cores.length} nonces)...`))
+            addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 nonce)...`))
             const result = await solverRef.current.solve({ type: 'darkside', data: dsData })
             if (result.keys.length > 0) {
-              addLog(mkLog('success', `Darkside recovered key: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
+              addLog(mkLog('success', `Darkside 恢复密钥: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
               setKeyMap(prev => ({ ...prev, [0]: { ...prev[0], keyA: result.keys[0] } }))
             } else {
-              addLog(mkLog('error', 'Darkside: no key found from collected nonces'))
+              addLog(mkLog('error', 'Darkside: 未找到密钥'))
             }
           } else {
-            addLog(mkLog('error', 'Darkside: tag may not be vulnerable'))
+            addLog(mkLog('error', 'Darkside: 标签可能不存在漏洞'))
           }
         } catch (e) {
-          addLog(mkLog('error', `Darkside failed: ${e instanceof Error ? e.message : 'unknown error'}`))
+          addLog(mkLog('error', `Darkside 失败: ${e instanceof Error ? e.message : '未知错误'}`))
         }
         setInProgress(new Set())
       } else {
-        // Have at least one key — detect nonce type for nested
         const srcKey = fchkResult[knownSector].keyA ?? fchkResult[knownSector].keyB!
         const srcType = fchkResult[knownSector].keyA ? 0x60 : 0x61
-        addLog(mkLog('info', `Known key at sector ${knownSector}. Detecting nonce type...`))
+        addLog(mkLog('info', `扇区 ${knownSector} 有已知密钥，检测 nonce 类型...`))
 
         try {
           const srcKeyBytes = hex2bytes(srcKey)
           const nonceType = await device.detectNonceType(
             knownSector * 4, srcType, srcKeyBytes,
           )
-          addLog(mkLog('info', `Nonce type: ${nonceType}`))
+          addLog(mkLog('info', `Nonce 类型: ${nonceType}`))
 
           if (nonceType === 'weak') {
-            addLog(mkLog('info', 'Starting nested attack...'))
+            addLog(mkLog('info', '启动 Nested 攻击...'))
             const distResp = await device.collectNestedDist(knownSector * 4, srcType, srcKeyBytes)
             const distParsed = distResp.data ? parseNestedDist(distResp.data) : null
             if (!distParsed) {
-              addLog(mkLog('error', 'Failed to detect nonce distance'))
+              addLog(mkLog('error', '无法检测 nonce 距离'))
               setRunning(false)
               return
             }
-            addLog(mkLog('info', `PRNG distance: ${distParsed.dist}`))
+            addLog(mkLog('info', `PRNG 距离: ${distParsed.dist}`))
 
             const missingSectors = sectors.filter(s => !fchkResult[s].keyA || !fchkResult[s].keyB)
             const updatedKeys = { ...fchkResult }
@@ -213,15 +207,15 @@ export function KeyCrackPage() {
                     setKeyMap({ ...updatedKeys })
                     addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
                   } else {
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: no key from nested`))
+                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
                   }
                 } catch {
-                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: nested failed`))
+                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: nested 失败`))
                 }
               }
             }
           } else if (nonceType === 'static') {
-            addLog(mkLog('info', 'Starting static nested attack...'))
+            addLog(mkLog('info', '启动 Static Nested 攻击...'))
             const missingSectors = sectors.filter(s => !fchkResult[s].keyA || !fchkResult[s].keyB)
             const updatedKeys = { ...fchkResult }
 
@@ -250,15 +244,15 @@ export function KeyCrackPage() {
                     setKeyMap({ ...updatedKeys })
                     addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
                   } else {
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: no key from static nested`))
+                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
                   }
                 } catch {
-                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: static nested failed`))
+                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: static nested 失败`))
                 }
               }
             }
           } else {
-            addLog(mkLog('info', 'Hard nested tag detected. Starting hard nested attack...'))
+            addLog(mkLog('info', '检测到无漏洞卡，启动 Hardnested 攻击...'))
             const missingSectors = sectors.filter(s => !fchkResult[s].keyA || !fchkResult[s].keyB)
 
             for (const ms of missingSectors) {
@@ -271,7 +265,7 @@ export function KeyCrackPage() {
                 if (fchkResult[ms][keyField]) continue
 
                 try {
-                  addLog(mkLog('info', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: collecting hard nested nonces...`))
+                  addLog(mkLog('info', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 采集 nonce...`))
                   const resp = await device.collectHardNestedNonces(
                     true, knownSector * 4, srcType, srcKeyBytes, targetBlock, kt,
                   )
@@ -280,11 +274,11 @@ export function KeyCrackPage() {
                     if (result.keys.length > 0) {
                       addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]}`))
                     } else {
-                      addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: hardnested pending WASM module`))
+                      addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: WASM 模块待实现`))
                     }
                   }
                 } catch {
-                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: hard nested failed`))
+                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: hardnested 失败`))
                 }
               }
             }
@@ -292,13 +286,13 @@ export function KeyCrackPage() {
 
           setInProgress(new Set())
         } catch (e) {
-          addLog(mkLog('error', `Nonce detection failed: ${e instanceof Error ? e.message : 'unknown'}`))
+          addLog(mkLog('error', `Nonce 检测失败: ${e instanceof Error ? e.message : '未知'}`))
         }
       }
 
-      addLog(mkLog('info', 'Attack phase complete.'))
+      addLog(mkLog('info', '攻击阶段完成'))
     } catch (e) {
-      addLog(mkLog('error', `Attack failed: ${e instanceof Error ? e.message : 'unknown error'}`))
+      addLog(mkLog('error', `攻击失败: ${e instanceof Error ? e.message : '未知错误'}`))
     }
 
     setRunning(false)
@@ -309,7 +303,7 @@ export function KeyCrackPage() {
     abortRef.current = true
     setRunning(false)
     setInProgress(new Set())
-    addLog(mkLog('warn', 'Attack stopped by user.'))
+    addLog(mkLog('warn', '用户已停止攻击'))
   }, [addLog])
 
   const handleKeyEdit = useCallback((sector: number, type: 'A' | 'B', key: string) => {
@@ -326,23 +320,22 @@ export function KeyCrackPage() {
     <div className="max-w-4xl mx-auto space-y-6">
       {!connected && (
         <div className="p-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-sm text-[var(--text-muted)] text-center">
-          Connect a device first
+          请先连接设备
         </div>
       )}
 
       {connected && !tagInfo && (
         <div className="p-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-center">
-          <span className="text-sm text-[var(--text-muted)]">No tag detected</span>
+          <span className="text-sm text-[var(--text-muted)]">未检测到标签</span>
           <button
             onClick={() => { scanTag() }}
             className="ml-3 px-3 py-1.5 text-xs rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors"
           >
-            Scan Tag
+            扫描
           </button>
         </div>
       )}
 
-      {/* Controls */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <select
           value={strategy}
@@ -362,7 +355,7 @@ export function KeyCrackPage() {
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
           >
             <Zap size={16} />
-            Attack
+            开始攻击
           </button>
         ) : (
           <button
@@ -370,7 +363,7 @@ export function KeyCrackPage() {
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--error)]/10 text-[var(--error)] border border-[var(--error)]/30 hover:bg-[var(--error)]/20 transition-colors text-sm"
           >
             <Square size={16} />
-            Stop
+            停止
           </button>
         )}
       </div>

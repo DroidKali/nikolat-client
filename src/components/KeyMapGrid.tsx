@@ -58,14 +58,14 @@ export function KeyMapGrid({ keyMap, totalSectors, onKeyEdit, inProgress }: Prop
       <div className="flex items-center gap-4 mb-3 text-xs text-[var(--text-dim)]">
         <span>Key A: <span className="text-[var(--success)]">{foundA}</span>/{totalSectors}</span>
         <span>Key B: <span className="text-[var(--success)]">{foundB}</span>/{totalSectors}</span>
-        <span>Total: <span className="text-[var(--primary)]">{foundA + foundB}</span>/{totalSectors * 2}</span>
+        <span>合计: <span className="text-[var(--primary)]">{foundA + foundB}</span>/{totalSectors * 2}</span>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-              <th className="px-3 py-2 text-left w-16">Sector</th>
+              <th className="px-3 py-2 text-left w-16">扇区</th>
               <th className="px-3 py-2 text-left">Key A</th>
               <th className="px-3 py-2 text-left">Key B</th>
             </tr>

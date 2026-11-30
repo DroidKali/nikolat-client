@@ -141,4 +141,6 @@ export const DEFAULT_KEYS = [
   'abcdef123456', '2612c6de84ca', '707b11fc1481',
   '5c8ff9990da2', 'd01afeeb890a', '75ccb59c9bed',
   '4b791bea7bcc',
+  // FM11RF08S backdoor keys (Fudan Microelectronics)
+  'a396ef4836ab', 'a31667a8cec1', '518b3354e760',
 ]

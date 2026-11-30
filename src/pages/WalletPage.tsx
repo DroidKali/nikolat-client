@@ -112,14 +112,14 @@ export function WalletPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter..."
+            placeholder="搜索..."
             className="flex-1 bg-transparent text-sm outline-none text-[var(--text)] placeholder-[var(--text-muted)]"
           />
         </div>
         <button
           onClick={handleImport}
           className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors"
-          title="Import"
+          title="导入"
         >
           <Upload size={14} className="text-[var(--text-dim)]" />
         </button>
@@ -134,7 +134,7 @@ export function WalletPage() {
 
       <div className="flex-1 overflow-y-auto space-y-1">
         {loading && (
-          <div className="text-center py-12 text-[var(--text-muted)] text-sm">Loading...</div>
+          <div className="text-center py-12 text-[var(--text-muted)] text-sm">加载中...</div>
         )}
         {!loading && filtered.map(d => (
           <div
@@ -192,7 +192,7 @@ export function WalletPage() {
           </div>
         ))}
         {!loading && filtered.length === 0 && (
-          <div className="text-center py-12 text-[var(--text-muted)] text-sm">No dumps</div>
+          <div className="text-center py-12 text-[var(--text-muted)] text-sm">暂无数据</div>
         )}
       </div>
     </div>
@@ -207,11 +207,11 @@ export function WalletPage() {
             className="sm:hidden flex items-center gap-1 text-xs text-[var(--primary)] mb-2"
           >
             <ChevronLeft size={14} />
-            Back
+            返回
           </button>
           <div className="text-lg font-semibold truncate">{selectedDump.name}</div>
           <div className="text-xs text-[var(--text-muted)] font-mono mt-0.5">
-            {selectedDump.uid} · {selectedDump.sectorCount} sectors
+            {selectedDump.uid} · {selectedDump.sectorCount} 扇区
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -229,7 +229,7 @@ export function WalletPage() {
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-sm text-[var(--text-dim)] transition-colors"
           >
             <Download size={14} />
-            <span className="hidden sm:inline">Export</span>
+            <span className="hidden sm:inline">导出</span>
           </button>
         </div>
       </div>
@@ -238,7 +238,7 @@ export function WalletPage() {
   ) : (
     <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
       <CreditCard size={48} strokeWidth={1} />
-      <span className="mt-4 text-sm">Select a dump</span>
+      <span className="mt-4 text-sm">选择一个卡数据</span>
     </div>
   )
 

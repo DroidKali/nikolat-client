@@ -32,7 +32,6 @@ export function WriteCardPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      {/* Mode toggle */}
       <div className="flex gap-2">
         {(['dump', 'manual'] as WriteMode[]).map(m => (
           <button
@@ -44,14 +43,13 @@ export function WriteCardPage() {
                 : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-dim)]'
             }`}
           >
-            {m === 'dump' ? 'From Wallet' : 'Manual Hex'}
+            {m === 'dump' ? '从卡包' : '手动输入'}
           </button>
         ))}
       </div>
 
       {mode === 'dump' && (
         <div className="space-y-3">
-          {/* Dump selector */}
           <div className="grid grid-cols-1 gap-2">
             {mockDumps.map(d => (
               <button
@@ -80,12 +78,11 @@ export function WriteCardPage() {
         <textarea
           value={manualHex}
           onChange={(e) => setManualHex(e.target.value)}
-          placeholder="Paste hex data (32 hex chars per block, one per line)"
+          placeholder="粘贴 hex 数据（每行一个 block，32 位十六进制）"
           className="w-full h-48 p-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-sm font-mono text-[var(--text)] placeholder-[var(--text-muted)] outline-none focus:border-[var(--primary)]/50 resize-none"
         />
       )}
 
-      {/* Options */}
       <div className="flex items-center gap-6">
         <label className="flex items-center gap-2 text-sm cursor-pointer">
           <input
@@ -94,11 +91,10 @@ export function WriteCardPage() {
             onChange={(e) => setWriteUid(e.target.checked)}
             className="accent-[var(--primary)]"
           />
-          <span className="text-[var(--text-dim)]">Write UID (Gen1A/CUID)</span>
+          <span className="text-[var(--text-dim)]">写入 UID (Gen1A/CUID)</span>
         </label>
       </div>
 
-      {/* Write button + status */}
       <div className="flex items-center gap-4">
         <button
           onClick={handleWrite}
@@ -106,7 +102,7 @@ export function WriteCardPage() {
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40"
         >
           <Upload size={16} />
-          Write
+          写入
         </button>
 
         {(status === 'writing' || status === 'verifying') && (
@@ -121,7 +117,7 @@ export function WriteCardPage() {
               />
             </div>
             <span className="text-xs text-[var(--text-muted)]">
-              {status === 'writing' ? `Writing... ${progress}%` : 'Verifying...'}
+              {status === 'writing' ? `写入中... ${progress}%` : '校验中...'}
             </span>
           </div>
         )}
@@ -129,14 +125,14 @@ export function WriteCardPage() {
         {status === 'done' && (
           <div className="flex items-center gap-2 text-[var(--success)] text-sm">
             <CheckCircle size={16} />
-            Write complete
+            写入完成
           </div>
         )}
 
         {status === 'error' && (
           <div className="flex items-center gap-2 text-[var(--error)] text-sm">
             <AlertCircle size={16} />
-            Write failed
+            写入失败
           </div>
         )}
       </div>

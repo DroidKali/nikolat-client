@@ -7,7 +7,7 @@ import { DEFAULT_KEYS, TagType } from '@/lib/types'
 import type { KeyMap, CardDump } from '@/lib/types'
 
 const tagTypeNames: Record<TagType, string> = {
-  [TagType.UNKNOWN]: 'Unknown',
+  [TagType.UNKNOWN]: '未知',
   [TagType.MF1_1K]: 'MIFARE Classic 1K',
   [TagType.MF1_4K]: 'MIFARE Classic 4K',
   [TagType.MF1_MINI]: 'MIFARE Mini',
@@ -54,7 +54,7 @@ export function ReadCardPage() {
       }
       setData(sectorData)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Read failed')
+      setError(e instanceof Error ? e.message : '读取失败')
     } finally {
       setReading(false)
     }
@@ -92,33 +92,32 @@ export function ReadCardPage() {
       {!connected && (
         <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />
-          <span className="mt-4 text-sm">Connect a device first</span>
+          <span className="mt-4 text-sm">请先连接设备</span>
         </div>
       )}
 
       {connected && !tagInfo && (
         <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />
-          <span className="mt-4 text-sm">No tag detected</span>
+          <span className="mt-4 text-sm">未检测到标签</span>
           <button
             onClick={() => { scanTag() }}
             className="mt-4 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm"
           >
-            Scan Tag
+            扫描
           </button>
         </div>
       )}
 
       {connected && tagInfo && (
         <>
-          {/* Tag info */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3">
             {[
               { label: 'UID', value: tagInfo.uid },
               { label: 'ATQA', value: tagInfo.atqa },
               { label: 'SAK', value: tagInfo.sak },
-              { label: 'Type', value: tagTypeNames[tagInfo.tagType] },
-              { label: 'Sectors', value: tagInfo.sectorCount.toString() },
+              { label: '类型', value: tagTypeNames[tagInfo.tagType] },
+              { label: '扇区', value: tagInfo.sectorCount.toString() },
             ].map(({ label, value }) => (
               <div key={label} className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
                 <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">{label}</div>
@@ -133,7 +132,6 @@ export function ReadCardPage() {
             </div>
           )}
 
-          {/* Controls */}
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
               onClick={() => { handleRead() }}
@@ -141,7 +139,7 @@ export function ReadCardPage() {
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
             >
               {reading ? <CreditCard size={16} className="animate-pulse" /> : <Play size={16} />}
-              {reading ? `${progress}%` : 'Read All'}
+              {reading ? `${progress}%` : '全部读取'}
             </button>
 
             {data && (
@@ -151,7 +149,7 @@ export function ReadCardPage() {
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors text-sm text-[var(--text-dim)]"
                 >
                   <Download size={16} />
-                  <span className="hidden sm:inline">Export</span>
+                  <span className="hidden sm:inline">导出</span>
                 </button>
                 <button
                   onClick={() => { handleSave() }}
@@ -159,7 +157,7 @@ export function ReadCardPage() {
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--success)]/50 transition-colors text-sm text-[var(--text-dim)] disabled:opacity-50"
                 >
                   <Save size={16} />
-                  <span className="hidden sm:inline">{saved ? 'Saved' : 'Save'}</span>
+                  <span className="hidden sm:inline">{saved ? '已保存' : '保存'}</span>
                 </button>
               </>
             )}
@@ -174,13 +172,12 @@ export function ReadCardPage() {
             )}
           </div>
 
-          {/* Hex view */}
           {data && <HexViewer data={data} />}
 
           {!data && !reading && (
             <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
               <CreditCard size={48} strokeWidth={1} />
-              <span className="mt-4 text-sm">Place tag on reader</span>
+              <span className="mt-4 text-sm">将标签放在读卡器上</span>
             </div>
           )}
         </>

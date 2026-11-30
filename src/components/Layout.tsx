@@ -3,12 +3,12 @@ import { Bluetooth, BookOpen, Key, PenTool, Settings, Wallet, Nfc } from 'lucide
 import { DeviceStatus } from './DeviceStatus'
 
 const navItems = [
-  { to: '/', icon: Bluetooth, label: 'Device' },
-  { to: '/read', icon: BookOpen, label: 'Read' },
-  { to: '/write', icon: PenTool, label: 'Write' },
-  { to: '/keys', icon: Key, label: 'Keys' },
-  { to: '/wallet', icon: Wallet, label: 'Wallet' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
+  { to: '/', icon: Bluetooth, label: '设备' },
+  { to: '/read', icon: BookOpen, label: '读卡' },
+  { to: '/write', icon: PenTool, label: '写卡' },
+  { to: '/keys', icon: Key, label: '破解' },
+  { to: '/wallet', icon: Wallet, label: '卡包' },
+  { to: '/settings', icon: Settings, label: '设置' },
 ]
 
 function NavItem({ to, icon: Icon, label }: { to: string; icon: typeof Bluetooth; label: string }) {

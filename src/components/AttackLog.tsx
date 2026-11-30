@@ -39,7 +39,7 @@ export function AttackLog({ entries }: Props) {
   return (
     <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] h-64 overflow-y-auto p-3 font-mono text-xs leading-5">
       {entries.length === 0 && (
-        <span className="text-[var(--text-muted)]">Waiting...</span>
+        <span className="text-[var(--text-muted)]">等待中...</span>
       )}
       {entries.map((entry, i) => (
         <div key={i} className="flex gap-2">

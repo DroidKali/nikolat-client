@@ -22,31 +22,29 @@ export function SettingsPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
-      {/* Device preferences */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">Device</h3>
+        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">设备</h3>
         <div className="space-y-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
-            <span className="text-sm">Auto-read on connect</span>
+            <span className="text-sm">连接后自动读卡</span>
             <input type="checkbox" checked={autoRead} onChange={(e) => setAutoRead(e.target.checked)} className="accent-[var(--primary)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
-            <span className="text-sm">Sound effects</span>
+            <span className="text-sm">提示音</span>
             <input type="checkbox" checked={soundEnabled} onChange={(e) => setSoundEnabled(e.target.checked)} className="accent-[var(--primary)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
-            <span className="text-sm">Use history keys in fchk</span>
+            <span className="text-sm">fchk 时使用历史密钥</span>
             <input type="checkbox" checked={historyKeys} onChange={(e) => setHistoryKeys(e.target.checked)} className="accent-[var(--primary)]" />
           </label>
         </div>
       </section>
 
-      {/* Key dictionary */}
       <section className="space-y-3">
         <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">
-          Key Dictionary ({keys.length})
+          密钥字典 ({keys.length})
         </h3>
         <div className="flex gap-2">
           <input
@@ -84,13 +82,12 @@ export function SettingsPage() {
         </div>
       </section>
 
-      {/* About */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">About</h3>
+        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">关于</h3>
         <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] text-sm text-[var(--text-muted)] space-y-1">
-          <div><span className="text-[var(--text-dim)]">NikolaT RE</span> · Web NFC Tool</div>
-          <div>Crypto: WASM (crapto1, nested, darkside, hardnested)</div>
-          <div>BLE: Web Bluetooth API</div>
+          <div><span className="text-[var(--text-dim)]">NikolaT RE</span> · Web NFC 工具</div>
+          <div>加密: WASM (crapto1, nested, darkside, hardnested)</div>
+          <div>通信: Web Bluetooth API</div>
         </div>
       </section>
     </div>

@@ -8,7 +8,7 @@ export function DeviceStatus() {
     return (
       <div className="flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border)]">
         <BluetoothOff size={14} className="text-[var(--error)]" />
-        <span className="text-xs text-[var(--text-muted)] hidden sm:inline">Disconnected</span>
+        <span className="text-xs text-[var(--text-muted)] hidden sm:inline">未连接</span>
       </div>
     )
   }
