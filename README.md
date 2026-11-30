@@ -7,16 +7,48 @@ no cloud decrypt. no mini program. no vendor lock-in.
 
 ## what
 
-| path | is |
-|---|---|
-| `src/lib/ble/` | Web Bluetooth — connect, send commands, parse frames |
-| `src/lib/crypto/` | Crypto-1 attacks — darkside, nested, static nested, hardnested |
-| `src/lib/protocol/` | NikolaT BLE protocol — 50+ command codes, frame parser |
-| `src/lib/wallet/` | card dump storage — IndexedDB, import/export |
-| `src/pages/` | the UI — device, read, write, crack, wallet, settings |
-| `wasm/` | C → WASM — PM3 crapto1 + hardnested, Emscripten pthread |
-| `wasm-rs/` | Rust → WASM — clean-room Crypto-1, wasm-bindgen, no SharedArrayBuffer |
-| `public/bench.html` | WASM benchmark page — C vs Rust vs JS, works on phone |
+```
+src/
+├── lib/
+│   ├── ble/                 Web Bluetooth — pair, connect, send/receive
+│   │   ├── connection.ts      BLE GATT transport (AE01 write, AE02 notify)
+│   │   └── device.ts         NfcDevice — high-level API: auth, read, write, collect nonces
+│   │
+│   ├── protocol/            NikolaT command protocol
+│   │   ├── commands.ts        50+ CMD codes, command frame builders
+│   │   ├── parser.ts          frame parser — darkside, nested, hardnested response decode
+│   │   └── mifare.ts          sector/block math, KEY_A / KEY_B
+│   │
+│   ├── crypto/              Crypto-1 attack solvers
+│   │   ├── crapto1.ts         full LFSR — filter, clock, rollback, recovery
+│   │   ├── solver.ts          darkside / nested / static nested / hardnested
+│   │   ├── wasm-loader.ts     load WASM module, export mfkey32 / hardnested_solve / prng
+│   │   └── worker.ts          Web Worker — run attacks off main thread
+│   │
+│   ├── wallet/              card dump storage
+│   │   └── store.ts           IndexedDB CRUD, .bin / .json import/export
+│   │
+│   └── types.ts             DeviceInfo, TagType, AttackType, CryptoRequest/Response
+│
+├── pages/                   six pages
+│   ├── DevicePage.tsx         connect & device info
+│   ├── ReadCardPage.tsx       sector-by-sector dump
+│   ├── WriteCardPage.tsx      write back to card
+│   ├── KeyCrackPage.tsx       attack orchestrator — fchk → darkside → nested → hardnested
+│   ├── WalletPage.tsx         saved dumps
+│   └── SettingsPage.tsx       BLE name filter, default keys
+│
+└── components/              shared UI
+    ├── HexViewer.tsx          sector data hex grid
+    ├── KeyMapGrid.tsx         64-sector key status map
+    ├── AttackLog.tsx          live attack progress log
+    ├── DeviceStatus.tsx       connection indicator
+    └── Layout.tsx             sidebar + topbar shell
+
+wasm/                        C → WASM (Emscripten, PM3 crapto1 port)
+wasm-rs/                     Rust → WASM (wasm-bindgen, clean-room)
+public/bench.html            benchmark page — C vs Rust vs JS, works on phone
+```
 
 ## run
 
