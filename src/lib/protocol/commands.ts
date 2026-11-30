@@ -307,6 +307,54 @@ export function cmdUnlockGen1a(): { cmd: number; data: null } {
   return { cmd: CMD.UNLOCK_GEN1A_TAG, data: null }
 }
 
+// === GDM (Gen2/CUID) ===
+
+export function cmdGdmTestValid(): { cmd: number; data: null } {
+  return { cmd: CMD.GDM_TEST_VALID, data: null }
+}
+
+export function cmdGdmReadBlock(block: number): { cmd: number; data: Uint8Array } {
+  return { cmd: CMD.GDM_READ_BLOCK_ONCE, data: new Uint8Array([block]) }
+}
+
+export function cmdGdmWriteBlock(block: number, blockData: Uint8Array): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(1 + blockData.length)
+  data[0] = block
+  data.set(blockData, 1)
+  return { cmd: CMD.GDM_WRITE_BLOCK_ONCE, data }
+}
+
+// === LF ===
+
+export function cmdReadLF(): { cmd: number; data: null } {
+  return { cmd: CMD.READER_LF, data: null }
+}
+
+export function cmdWriteT55xx(blocks: Uint8Array[], resetPwd?: Uint8Array): { cmd: number; data: Uint8Array } {
+  const blockCount = blocks.length
+  const hasPwd = resetPwd ? 1 : 0
+  const data = new Uint8Array(2 + blockCount * 4 + (hasPwd ? 4 : 0))
+  data[0] = blockCount
+  data[1] = hasPwd
+  for (let i = 0; i < blockCount; i++) {
+    data.set(blocks[i], 2 + i * 4)
+  }
+  if (resetPwd) {
+    data.set(resetPwd, 2 + blockCount * 4)
+  }
+  return { cmd: CMD.WRITE_55XX, data }
+}
+
+export function cmdWrite82xx(blocks: Uint8Array[]): { cmd: number; data: Uint8Array } {
+  const blockCount = blocks.length
+  const data = new Uint8Array(1 + blockCount * 4)
+  data[0] = blockCount
+  for (let i = 0; i < blockCount; i++) {
+    data.set(blocks[i], 1 + i * 4)
+  }
+  return { cmd: CMD.WRITE_82XX, data }
+}
+
 export function cmdRaw14a(
   config: {
     readResponse?: boolean

@@ -10,6 +10,9 @@ import {
   cmdSTDiffNTLoophole, cmdStaticHardCheck,
   cmdRF08sCheck, cmdRF08sNestedRecovery,
   cmdReadKeyBByKeyA,
+  cmdGen1aReadBlock, cmdGen1aWriteBlock, cmdUnlockGen1a,
+  cmdGdmTestValid, cmdGdmReadBlock, cmdGdmWriteBlock,
+  cmdReadLF, cmdWriteT55xx, cmdWrite82xx,
   STATUS,
 } from '@/lib/protocol/commands'
 import {
@@ -341,5 +344,124 @@ export class NfcDevice {
 
   async collectRF08sNonces(block: number): Promise<ResponseFrame> {
     return this.ble.sendCommand(cmdRF08sNestedRecovery(block), 5000)
+  }
+
+  // === Gen1A (UID magic card) ===
+
+  async unlockGen1a(): Promise<boolean> {
+    const resp = await this.ble.sendCommand(cmdUnlockGen1a(), 2000)
+    return resp.status === STATUS.HF_TAG_OK
+  }
+
+  async gen1aReadBlock(block: number): Promise<string> {
+    const resp = await this.ble.sendCommand(cmdGen1aReadBlock(block), 3000)
+    if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
+      throw new Error(`Gen1A read block ${block} failed`)
+    }
+    return bytes2hex(resp.data)
+  }
+
+  async gen1aWriteBlock(block: number, data: string): Promise<void> {
+    const resp = await this.ble.sendCommand(
+      cmdGen1aWriteBlock(block, hex2bytes(data)), 3000,
+    )
+    if (resp.status !== STATUS.HF_TAG_OK) {
+      throw new Error(`Gen1A write block ${block} failed`)
+    }
+  }
+
+  // === Gen2 / CUID (GDM) ===
+
+  async gdmTestValid(): Promise<boolean> {
+    const resp = await this.ble.sendCommand(cmdGdmTestValid(), 2000)
+    return resp.status === STATUS.HF_TAG_OK
+  }
+
+  async gdmReadBlock(block: number): Promise<string> {
+    const resp = await this.ble.sendCommand(cmdGdmReadBlock(block), 3000)
+    if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
+      throw new Error(`GDM read block ${block} failed`)
+    }
+    return bytes2hex(resp.data)
+  }
+
+  async gdmWriteBlock(block: number, data: string): Promise<void> {
+    const resp = await this.ble.sendCommand(
+      cmdGdmWriteBlock(block, hex2bytes(data)), 3000,
+    )
+    if (resp.status !== STATUS.HF_TAG_OK) {
+      throw new Error(`GDM write block ${block} failed`)
+    }
+  }
+
+  // === LF ===
+
+  async readLF(): Promise<{ id: string }> {
+    const resp = await this.ble.sendCommand(cmdReadLF(), 5000)
+    if (resp.status !== STATUS.LF_TAG_OK || !resp.data || resp.data.length < 5) {
+      throw new Error('LF read failed')
+    }
+    return { id: bytes2hex(resp.data, 0, 5) }
+  }
+
+  async writeT55xx(id: string): Promise<void> {
+    const idBytes = hex2bytes(id)
+    const blocks = this.em4100ToT55xxBlocks(idBytes)
+    const resp = await this.ble.sendCommand(cmdWriteT55xx(blocks), 5000)
+    if (resp.status !== STATUS.LF_TAG_OK) {
+      throw new Error('T5577 write failed')
+    }
+  }
+
+  async write82xx(id: string): Promise<void> {
+    const idBytes = hex2bytes(id)
+    const blocks = this.em4100ToT55xxBlocks(idBytes)
+    const resp = await this.ble.sendCommand(cmdWrite82xx(blocks), 5000)
+    if (resp.status !== STATUS.LF_TAG_OK) {
+      throw new Error('8265 write failed')
+    }
+  }
+
+  private em4100ToT55xxBlocks(id: Uint8Array): Uint8Array[] {
+    // T55xx block 0: config word for EM4100 emulation
+    // RF/64, Manchester, 64 bits
+    const config = new Uint8Array([0x00, 0x14, 0x80, 0x40])
+    // Build 64-bit EM4100 data stream
+    const bits = new Uint8Array(8)
+    // Header: 9 bits of 1
+    bits[0] = 0xFF
+    bits[1] = 0x80
+    let bitPos = 9
+    for (let i = 0; i < 5; i++) {
+      const nibbleH = (id[i] >> 4) & 0x0F
+      const nibbleL = id[i] & 0x0F
+      for (const nibble of [nibbleH, nibbleL]) {
+        let parity = 0
+        for (let b = 3; b >= 0; b--) {
+          const bit = (nibble >> b) & 1
+          parity ^= bit
+          bits[Math.floor(bitPos / 8)] |= (bit << (7 - (bitPos % 8)))
+          bitPos++
+        }
+        bits[Math.floor(bitPos / 8)] |= (parity << (7 - (bitPos % 8)))
+        bitPos++
+      }
+    }
+    // Column parity (4 bits)
+    for (let col = 0; col < 4; col++) {
+      let p = 0
+      for (let row = 0; row < 10; row++) {
+        const rowStart = 9 + row * 5
+        const bpos = rowStart + col
+        p ^= (bits[Math.floor(bpos / 8)] >> (7 - (bpos % 8))) & 1
+      }
+      bits[Math.floor(bitPos / 8)] |= (p << (7 - (bitPos % 8)))
+      bitPos++
+    }
+    // Stop bit = 0 (already 0)
+
+    const block1 = bits.slice(0, 4)
+    const block2 = bits.slice(4, 8)
+    return [config, block1, block2]
   }
 }

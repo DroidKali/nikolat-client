@@ -1,4 +1,5 @@
-import { Bluetooth, BluetoothOff, AlertTriangle, Loader2, Nfc } from 'lucide-react'
+import { useState, useCallback } from 'react'
+import { Bluetooth, BluetoothOff, AlertTriangle, Loader2, Nfc, Radio } from 'lucide-react'
 import { BleConnection } from '@/lib/ble/connection'
 import { useDevice } from '@/lib/hooks/useDevice'
 import { TagType } from '@/lib/types'
@@ -16,6 +17,24 @@ const tagTypeNames: Record<TagType, string> = {
 
 export function DevicePage() {
   const { connected, connecting, connect, disconnect, tagInfo, firmwareVersion, deviceName, device, error, scanTag } = useDevice()
+  const [lfId, setLfId] = useState<string | null>(null)
+  const [lfReading, setLfReading] = useState(false)
+  const [lfError, setLfError] = useState<string | null>(null)
+
+  const handleReadLF = useCallback(async () => {
+    if (!device?.connected) return
+    setLfReading(true)
+    setLfError(null)
+    setLfId(null)
+    try {
+      const result = await device.readLF()
+      setLfId(result.id)
+    } catch (e) {
+      setLfError(e instanceof Error ? e.message : 'LF 读取失败')
+    } finally {
+      setLfReading(false)
+    }
+  }, [device])
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
@@ -59,6 +78,7 @@ export function DevicePage() {
         </div>
       )}
 
+      {/* HF tag info */}
       {connected && tagInfo && (
         <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)]">
           <div className="flex items-center gap-2 mb-3">
@@ -96,6 +116,34 @@ export function DevicePage() {
         </div>
       )}
 
+      {/* LF section */}
+      {connected && (
+        <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)]">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Radio size={16} className="text-[var(--accent)]" />
+              <span className="text-sm font-semibold">低频 (125kHz)</span>
+            </div>
+            <button
+              onClick={() => { handleReadLF() }}
+              disabled={lfReading}
+              className="px-3 py-1.5 text-xs rounded-lg bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/20 transition-colors disabled:opacity-50"
+            >
+              {lfReading ? '读取中...' : '读取 ID 卡'}
+            </button>
+          </div>
+          {lfId && (
+            <div className="mt-3 p-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)]">
+              <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">EM4100 ID</div>
+              <div className="text-lg font-semibold text-[var(--accent)] mt-1 font-mono tracking-wider">{lfId}</div>
+            </div>
+          )}
+          {lfError && (
+            <div className="mt-3 text-xs text-[var(--error)]">{lfError}</div>
+          )}
+        </div>
+      )}
+
       {!connected && (
         <button
           onClick={() => { connect().catch(() => {}) }}
@@ -119,7 +167,7 @@ export function DevicePage() {
       {!connected && !connecting && (
         <div className="flex flex-col items-center py-10 sm:py-16 text-[var(--text-muted)]">
           <BluetoothOff size={48} strokeWidth={1} />
-          <span className="mt-4 text-sm">通过蓝牙连接 NikolaT 设备</span>
+          <span className="mt-4 text-sm">通过蓝牙连接 Nikola MiniCopy 设备</span>
         </div>
       )}
     </div>
