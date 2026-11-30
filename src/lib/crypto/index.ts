@@ -1,11 +1,12 @@
 import type { CryptoRequest, CryptoResponse } from '@/lib/types'
+import CryptoWorker from './worker?worker&inline'
 
 export class CryptoSolver {
   private worker: Worker | null = null
 
   private getWorker(): Worker {
     if (!this.worker) {
-      this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+      this.worker = new CryptoWorker()
     }
     return this.worker
   }
