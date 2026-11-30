@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Crypto-1 Benchmark</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#0a0a0a;color:#e0e0e0;padding:1rem;max-width:600px;margin:0 auto}
+h1{font-size:1.1rem;color:#4fc3f7;margin-bottom:.8rem;text-align:center}
+.info{font-size:.7rem;color:#666;text-align:center;margin-bottom:1rem}
+button{width:100%;background:#4fc3f7;color:#000;border:none;padding:.8rem;border-radius:8px;font-weight:700;font-size:1rem;cursor:pointer;margin-bottom:1rem}
+button:disabled{opacity:.3}
+button:active{transform:scale(.98)}
+.cards{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem;margin-bottom:1rem}
+.card{background:#1a1a2e;border:1px solid #333;border-radius:8px;padding:.8rem .6rem;text-align:center}
+.card h3{font-size:.65rem;color:#888;margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.5px}
+.card .val{font-size:1.4rem;font-weight:700;line-height:1.2}
+.card .unit{font-size:.6rem;color:#888}
+.card.c .val{color:#ff9800}
+.card.rs .val{color:#ff5722}
+.card.js .val{color:#4caf50}
+.bar-group{margin-bottom:.8rem}
+.bar-row{display:flex;align-items:center;margin:.3rem 0;font-size:.7rem}
+.bar-row .label{width:50px;color:#888}
+.bar-row .bar{height:20px;border-radius:4px;min-width:2px;transition:width .5s}
+.bar-row .bar.c{background:#ff9800}
+.bar-row .bar.rs{background:#ff5722}
+.bar-row .bar.js{background:#4caf50}
+.bar-row .num{margin-left:6px;font-size:.65rem;color:#aaa;white-space:nowrap}
+.section{margin-bottom:.8rem}
+.section h2{font-size:.8rem;color:#fff;margin-bottom:.4rem}
+#log{font-family:'SF Mono',monospace;font-size:.65rem;color:#888;background:#111;padding:.8rem;border-radius:8px;max-height:200px;overflow-y:auto;white-space:pre-wrap;line-height:1.4}
+.tag{display:inline-block;padding:2px 6px;border-radius:4px;font-size:.6rem;font-weight:600;margin-right:4px}
+.tag.winner{background:#1b5e20;color:#4caf50}
+.compare{font-size:.75rem;color:#aaa;margin-top:.5rem;padding:.6rem;background:#1a1a2e;border-radius:8px}
+.compare strong{color:#fff}
+</style>
+</head>
+<body>
+<h1>Crypto-1 WASM Benchmark</h1>
+<div class="info" id="ua"></div>
+<button id="run" onclick="runAll()">Run Benchmark</button>
+
+<div class="section">
+<h2>prng_succ throughput</h2>
+<div class="cards">
+  <div class="card c"><h3>C WASM</h3><div class="val" id="c-prng">—</div><div class="unit">K ops/s</div></div>
+  <div class="card rs"><h3>Rust WASM</h3><div class="val" id="rs-prng">—</div><div class="unit">K ops/s</div></div>
+  <div class="card js"><h3>JS</h3><div class="val" id="js-prng">—</div><div class="unit">K ops/s</div></div>
+</div>
+<div class="bar-group" id="prng-bars"></div>
+</div>
+
+<div class="section">
+<h2>Hardnested brute-force</h2>
+<div class="cards">
+  <div class="card c"><h3>C WASM</h3><div class="val" id="c-bf">—</div><div class="unit">K pairs/s</div></div>
+  <div class="card rs"><h3>Rust WASM</h3><div class="val" id="rs-bf">—</div><div class="unit">K pairs/s</div></div>
+  <div class="card js"><h3>JS</h3><div class="val" id="js-bf">—</div><div class="unit">K pairs/s</div></div>
+</div>
+<div class="bar-group" id="bf-bars"></div>
+</div>
+
+<div class="compare" id="compare" style="display:none"></div>
+<div id="log"></div>
+
+<script type="module">
+import rsInit, { prng_succ as rsPrng, bench_verify as rsBenchVerify } from './wasm-rs/mfcrypto.js';
+
+const $ = id => document.getElementById(id);
+const log = msg => { const el = $('log'); el.textContent += msg + '\n'; el.scrollTop = 1e6; };
+
+$('ua').textContent = navigator.userAgent.replace(/Mozilla\/5\.0 /, '').slice(0, 80);
+
+function makeBars(containerId, data) {
+  const max = Math.max(...data.map(d => d.val));
+  const el = $(containerId);
+  el.innerHTML = data.map(d =>
+    `<div class="bar-row"><span class="label">${d.name}</span><div class="bar ${d.cls}" style="width:${(d.val/max*100).toFixed(1)}%"></div><span class="num">${d.fmt}</span></div>`
+  ).join('');
+}
+
+// JS Crypto-1 (baseline)
+function jsPrng(x, n) {
+  let s = x >>> 0;
+  for (let i = 0; i < n; i++) {
+    const b = ((s>>>15)^(s>>>13)^(s>>>12)^(s>>>10))&1;
+    s = (((s<<1)|b)&0xFFFFFFFF)>>>0;
+  }
+  return s;
+}
+function shr(v,s){return s>=32?0:v>>>s}
+function jsFilter(st){
+  const x=((st>>>1)&0xf)|((st>>>2)&0xf0)|((st>>>3)&0xf00)|((st>>>4)&0xf000)|((st>>>5)&0xf0000);
+  let f;
+  f=shr(0xf22c0,(x&0xf)<<1)&3;
+  f=shr(0x6c9c0,(((x>>4)&0xf)|(f<<4))<<1)&3;
+  f=shr(0x3c8b0,(((x>>8)&0xf)|(f<<4))<<1)&3;
+  f=shr(0x3e8d0,(((x>>12)&0xf)|(f<<4))<<1)&3;
+  return shr(0xa23e8,(((x>>16)&0xf)|(f<<4))<<1)&1;
+}
+const LFO=0x29CE5C,LFE=0x870804;
+function par32(x){x^=x>>16;x^=x>>8;x^=x>>4;return(0x6996>>(x&0xf))&1}
+function par8(x){let v=x;v^=v>>4;return(0x6996>>(v&0xf))&1}
+function mkS(key){let o=0,e=0;for(let i=47;i>0;i-=2)o=(o<<1)|Number((key>>BigInt(i))&1n);for(let i=46;i>=0;i-=2)e=(e<<1)|Number((key>>BigInt(i))&1n);return{odd:o>>>0,even:e>>>0}}
+function toK(s){let k=0n;for(let i=23;i>=0;i--){k=(k<<1n)|BigInt((s.odd>>>i)&1);k=(k<<1n)|BigInt((s.even>>>i)&1)}return k}
+function c1bit(s,inp,enc){const r=jsFilter(s.odd);const fb=par32((s.odd&LFO)^(s.even&LFE))^(inp&1)^(enc?r:0);s.even=((s.even<<1)|fb)>>>0;const t=s.odd;s.odd=s.even;s.even=t;return r}
+function c1word(s,inp,enc){let r=0;for(let i=0;i<32;i++)r|=c1bit(s,(inp>>>i)&1,enc)<<i;return r>>>0}
+function c1byte(s,inp,enc){let r=0;for(let i=0;i<8;i++)r|=(c1bit(s,(inp>>>i)&1,enc))<<i;return r}
+
+function jsBenchVerify(key,uid,numNonces,numOdd,numEven){
+  const nonces=[];let rng=0xDEADBEEF>>>0;
+  for(let i=0;i<numNonces;i++){
+    rng=Math.imul(rng,1664525)+1013904223|0;rng>>>=0;const nt=rng;
+    const s=mkS(key);c1word(s,uid^nt,false);let par=0;
+    for(let b=0;b<4;b++){const nb=(nt>>>(24-b*8))&0xff;const kb=c1byte(s,0,false);par|=((par8(nb)^par8(kb))&1)<<(3-b)}
+    nonces.push({nt,par});
+  }
+  const correct=mkS(key);const odds=[correct.odd],evens=[correct.even];
+  rng=0xCAFEBABE>>>0;
+  for(let i=1;i<numOdd;i++){rng=Math.imul(rng,1664525)+1013904223|0;rng>>>=0;odds.push(rng&0xFFFFFF)}
+  for(let i=1;i<numEven;i++){rng=Math.imul(rng,1664525)+1013904223|0;rng>>>=0;evens.push(rng&0xFFFFFF)}
+  rng=0x13377331>>>0;
+  for(let i=odds.length-1;i>0;i--){rng=Math.imul(rng,1664525)+1013904223|0;rng>>>=0;const j=rng%(i+1);[odds[i],odds[j]]=[odds[j],odds[i]]}
+  for(let i=evens.length-1;i>0;i--){rng=Math.imul(rng,1664525)+1013904223|0;rng>>>=0;const j=rng%(i+1);[evens[i],evens[j]]=[evens[j],evens[i]]}
+  const fast=nonces.slice(0,4),deep=nonces.slice(4,24);let checked=0;
+  for(const o of odds){for(const e of evens){
+    checked++;const ck=toK({odd:o,even:e});let ok=true;
+    for(const{nt,par}of fast){if(!ok)break;const sc=mkS(ck);c1word(sc,uid^nt,false);let p=0;for(let b=0;b<4;b++){p|=((par8((nt>>>(24-b*8))&0xff)^par8(c1byte(sc,0,false)))&1)<<(3-b)}if(p!==par)ok=false}
+    if(!ok)continue;
+    for(const{nt,par}of deep){if(!ok)break;const sc=mkS(ck);c1word(sc,uid^nt,false);let p=0;for(let b=0;b<4;b++){p|=((par8((nt>>>(24-b*8))&0xff)^par8(c1byte(sc,0,false)))&1)<<(3-b)}if(p!==par)ok=false}
+    if(ok)return checked;
+  }}
+  return checked;
+}
+
+// Load C WASM
+async function loadC() {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script'); s.src = '/wasm/crypto1.js';
+    s.onload = () => {
+      if (!window.CryptoModule) return reject(new Error('no CryptoModule'));
+      window.CryptoModule({ locateFile: p => `/wasm/${p}` }).then(resolve).catch(reject);
+    };
+    s.onerror = () => reject(new Error('load fail'));
+    document.head.appendChild(s);
+  });
+}
+
+window.runAll = async function() {
+  const btn = $('run'); btn.disabled = true; btn.textContent = 'Running...';
+  $('log').textContent = '';
+  const KEY = 0xa0b0c0d0e0f0n, UID = 0xCAFEBABE;
+  const PRNG_ITERS = 500000;
+  // Smaller brute-force on mobile to keep runtime reasonable
+  const isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
+  const N_ODD = isMobile ? 2000 : 3000;
+  const N_EVEN = isMobile ? 2000 : 3000;
+
+  log(`Device: ${isMobile ? 'Mobile' : 'Desktop'}`);
+  log(`prng_succ × ${PRNG_ITERS.toLocaleString()}, brute-force ${N_ODD}×${N_EVEN}`);
+  log('');
+
+  let results = { prng: {}, bf: {} };
+
+  // === JS ===
+  log('[JS] prng_succ...');
+  await new Promise(r => setTimeout(r, 50));
+  {
+    let v = 0xDEADBEEF; for (let i = 0; i < 2000; i++) v = jsPrng(v, 64);
+    v = 0xDEADBEEF;
+    const t0 = performance.now();
+    for (let i = 0; i < PRNG_ITERS; i++) v = jsPrng(v, 64);
+    const ms = performance.now() - t0;
+    results.prng.js = PRNG_ITERS / (ms / 1000);
+    log(`[JS] prng: ${(results.prng.js/1000).toFixed(0)}K ops/s`);
+  }
+
+  log('[JS] brute-force...');
+  await new Promise(r => setTimeout(r, 50));
+  {
+    jsBenchVerify(KEY, UID, 32, 100, 100);
+    const t0 = performance.now();
+    const checked = jsBenchVerify(KEY, UID, 64, N_ODD, N_EVEN);
+    const ms = performance.now() - t0;
+    results.bf.js = checked / (ms / 1000);
+    log(`[JS] bf: ${(results.bf.js/1000).toFixed(0)}K pairs/s (${checked.toLocaleString()} in ${(ms/1000).toFixed(2)}s)`);
+  }
+
+  // === Rust WASM ===
+  log('');
+  log('[Rust] Loading...');
+  try {
+    await rsInit();
+    log('[Rust] prng_succ...');
+    await new Promise(r => setTimeout(r, 50));
+    {
+      let v = 0xDEADBEEF; for (let i = 0; i < 2000; i++) v = rsPrng(v, 64);
+      v = 0xDEADBEEF;
+      const t0 = performance.now();
+      for (let i = 0; i < PRNG_ITERS; i++) v = rsPrng(v, 64);
+      const ms = performance.now() - t0;
+      results.prng.rs = PRNG_ITERS / (ms / 1000);
+      log(`[Rust] prng: ${(results.prng.rs/1000).toFixed(0)}K ops/s`);
+    }
+    log('[Rust] brute-force...');
+    await new Promise(r => setTimeout(r, 50));
+    {
+      rsBenchVerify(KEY, UID, 32, 100, 100);
+      const t0 = performance.now();
+      const checked = Number(rsBenchVerify(KEY, UID, 64, N_ODD, N_EVEN));
+      const ms = performance.now() - t0;
+      results.bf.rs = checked / (ms / 1000);
+      log(`[Rust] bf: ${(results.bf.rs/1000).toFixed(0)}K pairs/s`);
+    }
+  } catch(e) { log(`[Rust] ERROR: ${e.message}`); }
+
+  // === C WASM ===
+  log('');
+  log('[C] Loading...');
+  try {
+    const cmod = await loadC();
+    const cPrng = cmod.cwrap('prng_succ', 'number', ['number', 'number']);
+    log('[C] prng_succ...');
+    await new Promise(r => setTimeout(r, 50));
+    {
+      let v = 0xDEADBEEF; for (let i = 0; i < 2000; i++) v = cPrng(v, 64);
+      v = 0xDEADBEEF;
+      const t0 = performance.now();
+      for (let i = 0; i < PRNG_ITERS; i++) v = cPrng(v, 64);
+      const ms = performance.now() - t0;
+      results.prng.c = PRNG_ITERS / (ms / 1000);
+      log(`[C] prng: ${(results.prng.c/1000).toFixed(0)}K ops/s`);
+    }
+    // C bench_verify not available in pthread build — skip or note
+    log('[C] (brute-force skipped — pthread build, use prng comparison)');
+    results.bf.c = null;
+  } catch(e) {
+    log(`[C] ERROR: ${e.message}`);
+    log('[C] (需要 COOP/COEP headers for SharedArrayBuffer)');
+    results.prng.c = null; results.bf.c = null;
+  }
+
+  // === Display ===
+  log('');
+  log('Done!');
+
+  const fmtK = v => v ? (v/1000).toFixed(0) : '—';
+  $('js-prng').textContent = fmtK(results.prng.js);
+  $('rs-prng').textContent = fmtK(results.prng.rs);
+  $('c-prng').textContent = fmtK(results.prng.c);
+  $('js-bf').textContent = fmtK(results.bf.js);
+  $('rs-bf').textContent = fmtK(results.bf.rs);
+  $('c-bf').textContent = fmtK(results.bf.c);
+
+  const prngData = [
+    results.prng.c && { name: 'C', cls: 'c', val: results.prng.c, fmt: fmtK(results.prng.c) + 'K' },
+    results.prng.rs && { name: 'Rust', cls: 'rs', val: results.prng.rs, fmt: fmtK(results.prng.rs) + 'K' },
+    results.prng.js && { name: 'JS', cls: 'js', val: results.prng.js, fmt: fmtK(results.prng.js) + 'K' },
+  ].filter(Boolean);
+  makeBars('prng-bars', prngData);
+
+  const bfData = [
+    results.bf.c && { name: 'C', cls: 'c', val: results.bf.c, fmt: fmtK(results.bf.c) + 'K' },
+    results.bf.rs && { name: 'Rust', cls: 'rs', val: results.bf.rs, fmt: fmtK(results.bf.rs) + 'K' },
+    results.bf.js && { name: 'JS', cls: 'js', val: results.bf.js, fmt: fmtK(results.bf.js) + 'K' },
+  ].filter(Boolean);
+  makeBars('bf-bars', bfData);
+
+  // Summary
+  const cmp = $('compare'); cmp.style.display = 'block';
+  const rsVsJs = results.bf.rs ? (results.bf.rs / results.bf.js).toFixed(1) : '?';
+  const nativeNote = isMobile ? '' : '<br>Native ARM64 M-series: ~5,300K pairs/s (reference)';
+  cmp.innerHTML = `
+    <strong>Rust WASM vs JS:</strong> brute-force ${rsVsJs}× faster<br>
+    <strong>估算实际 hardnested:</strong> ~${results.bf.rs ? Math.round(1048576 * 1024 / results.bf.rs) : '?'}s (1M odd × 1K even)
+    ${nativeNote}
+  `;
+
+  btn.disabled = false; btn.textContent = 'Run Again';
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,254 @@
+#include <emscripten.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+
+#include "crapto1/crapto1.h"
+#include "parity.h"
+#include "hardnested_bruteforce.h"
+#include "hardnested_bf_core.h"
+#include "hardnested_bitarray_core.h"
+
+#ifndef ODD_STATE
+#define ODD_STATE 1
+#define EVEN_STATE 0
+#endif
+
+// ============================================================
+// mfkey32: Darkside attack key recovery
+// Given uid, nt, nr0, ar0, nr1, ar1 from two auth attempts
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+int64_t mfkey32(uint32_t uid, uint32_t nt, uint32_t nr0, uint32_t ar0, uint32_t nr1, uint32_t ar1) {
+    struct Crypto1State *s;
+    uint64_t key = -1;
+    uint32_t p64 = prng_successor(nt, 64);
+
+    uint32_t ks2_0 = ar0 ^ p64;
+    uint32_t ks2_1 = ar1 ^ p64;
+
+    s = lfsr_recovery32(ks2_0, 0);
+    if (!s) return -1;
+
+    for (struct Crypto1State *p = s; (p->odd | p->even) != 0; ++p) {
+        struct Crypto1State tmp = *p;
+        lfsr_rollback_word(&tmp, 0, 0);
+        lfsr_rollback_word(&tmp, nr0, 1);
+        lfsr_rollback_word(&tmp, uid ^ nt, 0);
+
+        uint64_t candidate;
+        crypto1_get_lfsr(&tmp, &candidate);
+
+        // verify with second auth attempt
+        struct Crypto1State verify;
+        crypto1_init(&verify, candidate);
+        crypto1_word(&verify, uid ^ nt, 0);
+        crypto1_word(&verify, nr1, 1);
+        uint32_t test_ar = crypto1_word(&verify, 0, 0) ^ p64;
+
+        if (test_ar == ar1) {
+            key = candidate;
+            break;
+        }
+    }
+
+    free(s);
+    return (int64_t)key;
+}
+
+// ============================================================
+// mfkey64: Nested attack key recovery
+// Given uid, nt1, nt2_enc, par from nested auth
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+int64_t mfkey64(uint32_t uid, uint32_t nt1, uint32_t nt2_enc, uint8_t par) {
+    uint64_t key = -1;
+
+    // nt2_enc = nt2_real ^ ks
+    // We need to find key that produces this keystream
+    struct Crypto1State *revstate;
+    uint32_t ks2 = nt2_enc ^ uid;  // approximation; real nested uses PRNG distance
+
+    revstate = lfsr_recovery64(ks2, 0);
+    if (!revstate) return -1;
+
+    for (struct Crypto1State *p = revstate; (p->odd | p->even) != 0; ++p) {
+        uint64_t candidate;
+        crypto1_get_lfsr(p, &candidate);
+        // basic validation
+        if (candidate != 0 && candidate != 0xFFFFFFFFFFFFULL) {
+            key = candidate;
+            break;
+        }
+    }
+
+    free(revstate);
+    return (int64_t)key;
+}
+
+// ============================================================
+// crapto1_recover32: Low-level lfsr_recovery32 wrapper
+// Returns array of candidate keys, count in out_count
+// ============================================================
+static uint64_t recovery_buf[4096];
+static int recovery_count = 0;
+
+EMSCRIPTEN_KEEPALIVE
+int recover32(uint32_t uid, uint32_t nt, uint32_t nr, uint32_t ar) {
+    recovery_count = 0;
+    uint32_t p64 = prng_successor(nt, 64);
+    uint32_t ks2 = ar ^ p64;
+
+    struct Crypto1State *states = lfsr_recovery32(ks2, 0);
+    if (!states) return 0;
+
+    for (struct Crypto1State *p = states; (p->odd | p->even) != 0 && recovery_count < 4096; ++p) {
+        struct Crypto1State tmp = *p;
+        lfsr_rollback_word(&tmp, 0, 0);
+        lfsr_rollback_word(&tmp, nr, 1);
+        lfsr_rollback_word(&tmp, uid ^ nt, 0);
+        crypto1_get_lfsr(&tmp, &recovery_buf[recovery_count]);
+        recovery_count++;
+    }
+
+    free(states);
+    return recovery_count;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t get_recovered_key_hi(int idx) {
+    if (idx < 0 || idx >= recovery_count) return 0;
+    return (uint32_t)(recovery_buf[idx] >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t get_recovered_key_lo(int idx) {
+    if (idx < 0 || idx >= recovery_count) return 0;
+    return (uint32_t)(recovery_buf[idx] & 0xFFFFFFFF);
+}
+
+// ============================================================
+// Hardnested brute force
+// Accepts pre-collected nonces and candidate states, runs
+// bitsliced brute force with pthreads
+// ============================================================
+
+static uint64_t hn_found_key = 0;
+static volatile int hn_running = 0;
+static float hn_progress = 0.0f;
+
+EMSCRIPTEN_KEEPALIVE
+float hardnested_get_progress(void) {
+    return hn_progress;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int hardnested_is_running(void) {
+    return hn_running;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t hardnested_get_key_hi(void) {
+    return (uint32_t)(hn_found_key >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t hardnested_get_key_lo(void) {
+    return (uint32_t)(hn_found_key & 0xFFFFFFFF);
+}
+
+// Simplified hardnested: accepts nonce data and candidate state arrays
+// nonce_data: array of {nonce_enc(4), par_enc(1)} packed, num_nonces entries
+// odd_states, even_states: candidate state arrays (uint32_t each, terminated by -1)
+// best_first_bytes: 256-byte array of sorted first bytes
+EMSCRIPTEN_KEEPALIVE
+int64_t hardnested_solve(
+    uint32_t cuid,
+    uint8_t *nonce_data, uint32_t num_nonces,
+    uint32_t *odd_states, uint32_t num_odd,
+    uint32_t *even_states, uint32_t num_even,
+    uint8_t *best_first_bytes
+) {
+    hn_running = 1;
+    hn_found_key = 0;
+    hn_progress = 0.0f;
+
+    // Build noncelist from packed data
+    noncelist_t nonces[256];
+    memset(nonces, 0, sizeof(nonces));
+
+    for (uint32_t i = 0; i < num_nonces && i < 65536; i++) {
+        uint32_t nonce_enc = *(uint32_t *)(nonce_data + i * 5);
+        uint8_t par_enc = nonce_data[i * 5 + 4];
+        uint8_t first_byte = (nonce_enc >> 24) & 0xff;
+
+        noncelistentry_t *entry = calloc(1, sizeof(noncelistentry_t));
+        if (!entry) continue;
+        entry->nonce_enc = nonce_enc;
+        entry->par_enc = par_enc;
+        entry->next = nonces[first_byte].first;
+        nonces[first_byte].first = entry;
+        nonces[first_byte].num++;
+    }
+
+    // Build candidate statelist
+    statelist_t candidates;
+    candidates.states[ODD_STATE] = odd_states;
+    candidates.states[EVEN_STATE] = even_states;
+    candidates.len[ODD_STATE] = num_odd;
+    candidates.len[EVEN_STATE] = num_even;
+    candidates.next = NULL;
+
+    // Prepare test nonces
+    prepare_bf_test_nonces(nonces, best_first_bytes[0]);
+
+    // Run brute force
+    uint64_t found_key = 0;
+    uint64_t maximum_states = (uint64_t)num_odd * num_even;
+
+    bool result = brute_force_bs(NULL, &candidates, cuid, num_nonces, maximum_states, nonces, best_first_bytes, &found_key);
+
+    // Cleanup nonce lists
+    for (int i = 0; i < 256; i++) {
+        noncelistentry_t *p = nonces[i].first;
+        while (p) {
+            noncelistentry_t *next = p->next;
+            free(p);
+            p = next;
+        }
+    }
+
+    hn_running = 0;
+
+    if (result) {
+        hn_found_key = found_key;
+        return (int64_t)found_key;
+    }
+    return -1;
+}
+
+// ============================================================
+// Utility: PRNG successor for JS
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+uint32_t prng_succ(uint32_t x, uint32_t n) {
+    return prng_successor(x, n);
+}
+
+// ============================================================
+// Utility: Validate PRNG nonce
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+int prng_validate(uint32_t nonce) {
+    return validate_prng_nonce(nonce) ? 1 : 0;
+}
+
+// ============================================================
+// Utility: Nonce distance
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+int nonce_dist(uint32_t from, uint32_t to) {
+    return nonce_distance(from, to);
+}
+

@@ -1,0 +1,35 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# WASM build artifacts
+wasm/build/
+wasm-rs/target/
+wasm-rs/pkg/
+public/wasm-rs/package.json
+public/wasm-rs/.gitignore
+
+# Benchmark scratch files
+scripts/bench-c.cjs
+scripts/bench-wasm.cjs
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

@@ -1,0 +1,342 @@
+import { sectorToBlock } from './mifare'
+
+export const CMD = {
+  SCAN_TAG_FIELD: 0x33,
+  AUTH_MF_USE_522: 0x43,
+  READ_MF_1_BLOCK: 0x44,
+  READ_MF_N_BLOCK: 0x45,
+  WRITE_MF_1_BLOCK: 0x46,
+  WRITE_MF_N_BLOCK: 0x47,
+  READ_GEN1A_1_BLOCK: 0x48,
+  READ_GEN1A_N_BLOCK: 0x49,
+  WRITE_GEN1A_1_BLOCK: 0x50,
+  WRITE_GEN1A_N_BLOCK: 0x51,
+  UNLOCK_GEN1A_TAG: 0x52,
+  UPLOCK_GEN1A_TAG: 0x53,
+  FCHK_ALL_SECTOR: 0x54,
+  GEN1A_DETECT: 0x55,
+  ATS_GET: 0x56,
+  NT_CHECK: 0x57,
+  SIZE_CHECK: 0x58,
+  READ_SOME_KEYB: 0x59,
+  MF_KNOWN_CHECK: 0x60,
+  ST_NT2_VAR_DETECT: 0x61,
+  ST_NT2_VAR_COLLECT: 0x62,
+  GET_FIRMWARE_VERSION: 0x63,
+  FACTROY_OTP_SET: 0x66,
+  FACTROY_OTP_GET: 0x67,
+  DEVICE_NAME_SET: 0x68,
+  DEVICE_NAME_GET: 0x69,
+  NESTED_DETDIST: 0x30,
+  NESTED_DEFAULT: 0x31,
+  FCHK_ONE_SECTOR: 0x32,
+  DARKSIDE_RECOVER: 0x34,
+  ANTENNA_DELAY: 0x35,
+  DARKSIDE_DETECT: 0x36,
+  STATICNESTED_DETECT: 0x37,
+  WEAKNESTED_DETECT: 0x38,
+  READER_LF: 0x39,
+  WRITE_82XX: 0x40,
+  CHIP_UNIQUE_ID: 0x41,
+  WRITE_55XX: 0x42,
+  NESTED_CORE2: 0x70,
+  RAW_14A_CMD: 0x71,
+  GDM_TEST_VALID: 0x72,
+  GDM_READ_BLOCK_ONCE: 0x73,
+  GDM_READ_BLOCK_MULT: 0x74,
+  GDM_WRITE_BLOCK_ONCE: 0x75,
+  GDM_WRITE_BLOCK_MULT: 0x76,
+  HARD_NONCES_ACQUIRE: 0x77,
+  STATIC_HARD_CHECK: 0x78,
+  DEVICE_CONFIG_GET: 0x80,
+  DEVICE_CONFIG_SET: 0x81,
+  RF08S_2X1NT: 0x82,
+  RF08S_CHECK: 0x83,
+} as const
+
+export const STATUS = {
+  HF_TAG_OK: 0,
+  HF_ERRSTAT: 2,
+  HF_ERRCRC: 3,
+  HF_ERRBCC: 5,
+  HF_ERRPARITY: 7,
+  DARKSIDE_CANT_FIXED_NT: 32,
+  DARKSIDE_LUCK_AUTH_OK: 33,
+  DARKSIDE_NACK_NO_SEND: 34,
+  DARKSIDE_TAG_CHANGED: 35,
+  NESTED_TAG_IS_STATIC: 36,
+  NESTED_TAG_IS_HARD: 37,
+  DARKSIDE_TASK_RETRY_MAX: 39,
+  UNREADABLE_ENCRYPTED_MF1: 41,
+  ST_NT2_VARIABLES: 44,
+  DECRYPTOR_SERVER_ERROR: 47,
+  DECRYPTOR_COMPUTER_ERROR: 48,
+  DECRYPTOR_CPU_MAX_EXCEED: 49,
+  STATIC_HARD: 51,
+  LF_TAG_OK: 64,
+  FLASH_OPERATE_OK: 102,
+} as const
+
+export function cmd14aScan(): { cmd: number; data: null } {
+  return { cmd: CMD.SCAN_TAG_FIELD, data: null }
+}
+
+export function cmdGetATS(): { cmd: number; data: null } {
+  return { cmd: CMD.ATS_GET, data: null }
+}
+
+export function cmdNtCheck(): { cmd: number; data: null } {
+  return { cmd: CMD.NT_CHECK, data: null }
+}
+
+export function cmdSizeCheck(): { cmd: number; data: null } {
+  return { cmd: CMD.SIZE_CHECK, data: null }
+}
+
+export function cmdGetFirmwareVersion(): { cmd: number; data: null } {
+  return { cmd: CMD.GET_FIRMWARE_VERSION, data: null }
+}
+
+export function cmdGetDeviceConfig(): { cmd: number; data: null } {
+  return { cmd: CMD.DEVICE_CONFIG_GET, data: null }
+}
+
+export function cmdGetDeviceName(): { cmd: number; data: null } {
+  return { cmd: CMD.DEVICE_NAME_GET, data: null }
+}
+
+export function cmdGetFactoryOTP(): { cmd: number; data: null } {
+  return { cmd: CMD.FACTROY_OTP_GET, data: null }
+}
+
+export function cmdMf1Auth(block: number, keyType: number, key: Uint8Array): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(8)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  return { cmd: CMD.AUTH_MF_USE_522, data }
+}
+
+export function cmdMf1ReadBlock(block: number, keyType: number, key: Uint8Array): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(8)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  return { cmd: CMD.READ_MF_1_BLOCK, data }
+}
+
+export function cmdMf1WriteBlock(
+  block: number, keyType: number, key: Uint8Array, blockData: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(24)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  data.set(blockData, 8)
+  return { cmd: CMD.WRITE_MF_1_BLOCK, data }
+}
+
+export function cmdFCheckOneSector(
+  block: number, keyType: number, keys: Uint8Array[],
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(2 + keys.length * 6)
+  data[0] = keyType
+  data[1] = block
+  keys.forEach((k, i) => data.set(k, 2 + i * 6))
+  return { cmd: CMD.FCHK_ONE_SECTOR, data }
+}
+
+export function cmdFCheckAllSectors(
+  sectorBitmap: Uint8Array, keys: Uint8Array[],
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(5 + keys.length * 6)
+  data.set(sectorBitmap, 0)
+  keys.forEach((k, i) => data.set(k, 5 + i * 6))
+  return { cmd: CMD.FCHK_ALL_SECTOR, data }
+}
+
+export function cmdNestedDistDetect(
+  block: number, keyType: number, key: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(8)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  return { cmd: CMD.NESTED_DETDIST, data }
+}
+
+export function cmdNestedNtCollect(
+  srcBlock: number, srcType: number, srcKey: Uint8Array,
+  dstBlock: number, dstType: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(10)
+  data[0] = srcType
+  data[1] = srcBlock
+  data.set(srcKey, 2)
+  data[8] = dstType
+  data[9] = dstBlock
+  return { cmd: CMD.NESTED_DEFAULT, data }
+}
+
+export function cmdStaticNestedNtCollect(
+  srcBlock: number, srcType: number, srcKey: Uint8Array,
+  dstBlock: number, dstType: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(10)
+  data[0] = srcType
+  data[1] = srcBlock
+  data.set(srcKey, 2)
+  data[8] = dstType
+  data[9] = dstBlock
+  return { cmd: CMD.ST_NT2_VAR_COLLECT, data }
+}
+
+export function cmdDarksideRecovery(
+  block: number, keyType: number, firstRun: number, retries: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(4)
+  data[0] = keyType
+  data[1] = block
+  data[2] = firstRun
+  data[3] = retries
+  return { cmd: CMD.DARKSIDE_RECOVER, data }
+}
+
+export function cmdNestedCore2(
+  firstRun: boolean,
+  srcBlock: number, srcType: number, srcKey: Uint8Array,
+  dstBlock: number, dstType: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(11)
+  data[0] = firstRun ? 1 : 0
+  data[1] = srcType
+  data[2] = srcBlock
+  data.set(srcKey, 3)
+  data[9] = dstType
+  data[10] = dstBlock
+  return { cmd: CMD.NESTED_CORE2, data }
+}
+
+export function cmdHardNestedNonces(
+  firstRun: boolean,
+  srcBlock: number, srcType: number, srcKey: Uint8Array,
+  dstBlock: number, dstType: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(11)
+  data[0] = firstRun ? 1 : 0
+  data[1] = srcType
+  data[2] = srcBlock
+  data.set(srcKey, 3)
+  data[9] = dstType
+  data[10] = dstBlock
+  return { cmd: CMD.HARD_NONCES_ACQUIRE, data }
+}
+
+export function cmdWeakNestedDetect(): { cmd: number; data: null } {
+  return { cmd: CMD.WEAKNESTED_DETECT, data: null }
+}
+
+export function cmdStaticNestedDetect(): { cmd: number; data: null } {
+  return { cmd: CMD.STATICNESTED_DETECT, data: null }
+}
+
+export function cmdDarksideDetect(): { cmd: number; data: null } {
+  return { cmd: CMD.DARKSIDE_DETECT, data: null }
+}
+
+export function cmdStaticHardCheck(
+  block: number, keyType: number, key: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(8)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  return { cmd: CMD.STATIC_HARD_CHECK, data }
+}
+
+export function cmdSTDiffNTLoophole(
+  block: number, keyType: number, key: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(8)
+  data[0] = keyType
+  data[1] = block
+  data.set(key, 2)
+  return { cmd: CMD.ST_NT2_VAR_DETECT, data }
+}
+
+export function cmdReadKeyBByKeyA(
+  sectorBitmap: Uint8Array, keysA: Uint8Array[],
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(5 + keysA.length * 6)
+  data.set(sectorBitmap, 0)
+  keysA.forEach((k, i) => data.set(k, 5 + i * 6))
+  return { cmd: CMD.READ_SOME_KEYB, data }
+}
+
+export function cmdRF08sCheck(): { cmd: number; data: null } {
+  return { cmd: CMD.RF08S_CHECK, data: null }
+}
+
+export function cmdRF08sNestedRecovery(block: number): { cmd: number; data: Uint8Array } {
+  return { cmd: CMD.RF08S_2X1NT, data: new Uint8Array([block]) }
+}
+
+export function cmdReadMfNBlock(
+  sector: number, keyType: number, key: Uint8Array, blockBitmap: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(10)
+  data[0] = keyType
+  data[1] = sectorToBlock(sector)
+  data.set(key, 2)
+  data.set(blockBitmap, 8)
+  return { cmd: CMD.READ_MF_N_BLOCK, data }
+}
+
+export function cmdGen1aReadBlock(block: number): { cmd: number; data: Uint8Array } {
+  return { cmd: CMD.READ_GEN1A_1_BLOCK, data: new Uint8Array([block]) }
+}
+
+export function cmdGen1aWriteBlock(block: number, blockData: Uint8Array): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(1 + blockData.length)
+  data[0] = block
+  data.set(blockData, 1)
+  return { cmd: CMD.WRITE_GEN1A_1_BLOCK, data }
+}
+
+export function cmdUnlockGen1a(): { cmd: number; data: null } {
+  return { cmd: CMD.UNLOCK_GEN1A_TAG, data: null }
+}
+
+export function cmdRaw14a(
+  config: {
+    readResponse?: boolean
+    appendCRC?: boolean
+    bitsFrame?: boolean
+    autoSelect?: boolean
+    keepField?: boolean
+    checkRespCRC?: boolean
+    bitsNumber?: number
+    respTimeout?: number
+  },
+  payload?: Uint8Array,
+): { cmd: number; data: Uint8Array } {
+  const header = new Uint8Array(9)
+  header[0] = config.readResponse !== false ? 1 : 0
+  header[1] = config.appendCRC !== false ? 1 : 0
+  header[2] = config.bitsFrame ? 1 : 0
+  header[3] = config.autoSelect ? 1 : 0
+  header[4] = config.keepField ? 1 : 0
+  header[5] = config.checkRespCRC ? 1 : 0
+  header[6] = config.bitsNumber ?? 0
+  const timeout = config.respTimeout ?? 250
+  header[7] = (timeout >> 8) & 0xff
+  header[8] = timeout & 0xff
+
+  if (payload && payload.length > 0) {
+    const data = new Uint8Array(9 + payload.length)
+    data.set(header, 0)
+    data.set(payload, 9)
+    return { cmd: CMD.RAW_14A_CMD, data }
+  }
+  return { cmd: CMD.RAW_14A_CMD, data: header }
+}
