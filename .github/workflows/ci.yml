@@ -147,6 +147,11 @@ jobs:
           test -f dist/wasm/crypto1.wasm
           test -f dist/wasm-rs/mfcrypto_bg.wasm
 
+      # 编译通过 ≠ 算得对。这一步用 crypto1_keystream 造样本、nested_recover
+      # 反推，断言原密钥出现在候选集合里。位数/回滚/过滤条件任何一处跑偏都会红。
+      - name: 密码学自检
+        run: node scripts/selftest-crypto.mjs
+
       - uses: actions/upload-artifact@v6
         with:
           name: dist

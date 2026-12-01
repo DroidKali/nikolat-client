@@ -90,8 +90,10 @@ int nested_recover(uint32_t uid, uint32_t nt, uint32_t nt_enc) {
         lfsr_rollback_word(rev, nt ^ uid, 0);
         uint64_t lfsr = 0;
         crypto1_get_lfsr(rev, &lfsr);
-        // 0 和全 F 是退化密钥，真实卡上不会出现
-        if (lfsr != 0 && lfsr != 0xFFFFFFFFFFFFULL) {
+        // 只排除 0：全 0 不是合法的 48 位 LFSR 状态。
+        // 千万别顺手排除 0xFFFFFFFFFFFF —— 那是最常见的默认密钥，
+        // 端到端自检（scripts/selftest-crypto.mjs）就是用全 F 做的用例。
+        if (lfsr != 0) {
             nested_buf[nested_count++] = lfsr;
         }
         rev++;
@@ -276,5 +278,19 @@ int prng_validate(uint32_t nonce) {
 EMSCRIPTEN_KEEPALIVE
 int nonce_dist(uint32_t from, uint32_t to) {
     return nonce_distance(from, to);
+}
+
+// ============================================================
+// Utility: Crypto1 正向算一个 word 的密钥流
+//
+// 存在的唯一理由是自检：scripts/selftest-crypto.mjs 用它构造
+// 「已知密钥 → keystream → nt_enc」的样本，再交给 nested_recover 反推，
+// 这样 CI 每次都能验证反推逻辑，而不是只验证“能编译”。
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+uint32_t crypto1_keystream(uint64_t key, uint32_t input) {
+    struct Crypto1State s;
+    crypto1_init(&s, key);
+    return crypto1_word(&s, input, 0);
 }
 
