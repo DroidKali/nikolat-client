@@ -143,7 +143,7 @@ export function KeyCrackPage() {
             addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 nonce)...`))
             const result = await solverRef.current.solve({ type: 'darkside', data: dsData })
             if (result.keys.length > 0) {
-              addLog(mkLog('success', `Darkside 恢复密钥: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
+              addLog(mkLog('success', `Darkside 恢复密钥: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
               setKeyMap(prev => ({ ...prev, [0]: { ...prev[0], keyA: result.keys[0] } }))
             } else {
               addLog(mkLog('error', 'Darkside: 未找到密钥'))

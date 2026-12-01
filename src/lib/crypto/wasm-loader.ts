@@ -1,30 +1,62 @@
+/**
+ * wasm 模块的加载与调用。
+ *
+ * 两个实现：
+ *   C    — wasm/src，Emscripten 构建。函数全，是真正的 crapto1。
+ *   Rust — wasm-rs，wasm-bindgen 构建。体积小，只导出 mfkey32 和 prng_succ。
+ *
+ * 这段代码既跑在主线程，也跑在 Web Worker（CryptoWorker）里，所以一律用
+ * globalThis，不能出现 window / document —— worker 里没有这两个东西。
+ */
+
+/** Emscripten 导出的 C 函数。i64 返回值在 JS 边界是 BigInt（WASM_BIGINT 默认开）。 */
 interface CryptoWasmModule {
-  ccall: (name: string, returnType: string, argTypes: string[], args: unknown[]) => unknown
-  cwrap: (name: string, returnType: string, argTypes: string[]) => (...args: unknown[]) => unknown
   _malloc: (size: number) => number
   _free: (ptr: number) => void
+  _mfkey32: (uid: number, nt: number, nr0: number, ar0: number, nr1: number, ar1: number) => bigint
+  _recover32: (uid: number, nt: number, nr: number, ar: number) => number
+  _get_recovered_key_hi: (idx: number) => number
+  _get_recovered_key_lo: (idx: number) => number
+  _prng_succ: (x: number, n: number) => number
+  _prng_validate: (nonce: number) => number
+  _nonce_dist: (from: number, to: number) => number
+  _hardnested_solve: (
+    cuid: number, noncePtr: number, numNonces: number,
+    oddPtr: number, numOdd: number, evenPtr: number, numEven: number, bfbPtr: number,
+  ) => number
+  _hardnested_get_key_hi: () => number
+  _hardnested_get_key_lo: () => number
   HEAPU8: Uint8Array
   HEAPU32: Uint32Array
-  getValue: (ptr: number, type: string) => number
-  setValue: (ptr: number, value: number, type: string) => void
 }
+
+interface RustModule {
+  default?: (input?: unknown) => Promise<unknown>
+  mfkey32: (uid: number, nt: number, nr0: number, ar0: number, nr1: number, ar1: number) => bigint
+  prng_succ: (x: number, n: number) => number
+}
+
+/**
+ * 单文件版由 scripts/build-single.mjs 注入到 globalThis 的字段。
+ * 用 globalThis 而不是 window：worker 里同样要能读到。
+ */
+interface InjectedGlobals {
+  /** crypto1.js 的源码（base64），单文件版无法按路径 fetch */
+  __C_JS_B64?: string
+  /** crypto1.wasm 的字节（base64） */
+  __WASM_C_B64?: string
+  /** mfcrypto.js 的源码（base64） */
+  __RS_JS_B64?: string
+  /** mfcrypto_bg.wasm 的字节（base64） */
+  __WASM_RS_B64?: string
+}
+
+const injected = globalThis as unknown as InjectedGlobals
 
 let modulePromise: Promise<CryptoWasmModule> | null = null
-
-declare global {
-  interface Window {
-    CryptoModule?: (opts?: Record<string, unknown>) => Promise<CryptoWasmModule>
-    /** 单文件版由 scripts/build-single.mjs 注入：mfcrypto.js 的源码，base64 */
-    __RS_JS_B64?: string
-    /** 同上：mfcrypto_bg.wasm 的字节，base64 */
-    __WASM_RS_B64?: string
-  }
-}
+let rustPromise: Promise<RustModule> | null = null
 
 // ---------------------------------------------------------------- 引擎选择
-//
-// C 版（Emscripten）：函数全，速度快，但依赖 pthread/SharedArrayBuffer。
-// Rust 版（wasm-bindgen）：27KB、零依赖，但只导出了 mfkey32 和 prng_succ。
 //
 // 'auto' = C 优先，C 加载失败才回落 Rust。
 export type CryptoEngine = 'auto' | 'c' | 'rust'
@@ -36,7 +68,7 @@ function readEngine(): CryptoEngine {
     const v = localStorage.getItem(ENGINE_KEY)
     if (v === 'c' || v === 'rust' || v === 'auto') return v
   } catch {
-    // localStorage 不可用（隐私模式）时用默认值
+    // localStorage 不存在（worker 里）或被禁用（隐私模式）时用默认值
   }
   return 'auto'
 }
@@ -52,17 +84,11 @@ export function setEngine(e: CryptoEngine): void {
   try {
     localStorage.setItem(ENGINE_KEY, e)
   } catch {
-    // ignore
+    // worker 里没有 localStorage，忽略即可：worker 的引擎由主线程通过消息下发
   }
 }
 
-interface RustModule {
-  default?: (input?: unknown) => Promise<unknown>
-  mfkey32: (uid: number, nt: number, nr0: number, ar0: number, nr1: number, ar1: number) => bigint
-  prng_succ: (x: number, n: number) => number
-}
-
-let rustPromise: Promise<RustModule> | null = null
+// ---------------------------------------------------------------- 工具
 
 function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64)
@@ -71,30 +97,74 @@ function b64ToBytes(b64: string): Uint8Array {
   return out
 }
 
+/**
+ * 动态 import 一个运行时才确定的 URL。
+ *
+ * 为什么不直接写 `import('/wasm/crypto1.js')`：字符串字面量的 import() 会被
+ * tsc 当成模块去解析，而 public/ 不在 moduleResolution 的搜索范围里，直接报
+ * TS2307。@vite-ignore 只对 Vite 有效，管不到 tsc。
+ */
+async function importRuntime<T>(url: string): Promise<T> {
+  return (await import(/* @vite-ignore */ url)) as T
+}
+
+/** 单文件版把源码内联成 base64，这里还原成 blob URL 再 import */
+function blobUrlFrom(b64: string): string {
+  const src = new TextDecoder().decode(b64ToBytes(b64))
+  return URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))
+}
+
+// ---------------------------------------------------------------- C 版
+
+async function loadC(): Promise<CryptoWasmModule> {
+  const inline = injected.__C_JS_B64
+  const moduleUrl = inline ? blobUrlFrom(inline) : '/wasm/crypto1.js'
+
+  // EXPORT_ES6=1 构建：default 就是 MODULARIZE 的工厂函数
+  const mod = await importRuntime<{
+    default: (opts?: Record<string, unknown>) => Promise<CryptoWasmModule>
+  }>(moduleUrl)
+
+  // import 已经把源码读进内存，blob 可以回收（加载失败时上面就抛了，走不到这里）
+  if (inline) URL.revokeObjectURL(moduleUrl)
+
+  const opts: Record<string, unknown> = {
+    locateFile: (path: string) => `/wasm/${path}`,
+  }
+  // 单文件版没有 /wasm/ 目录，把 wasm 字节直接给它
+  const wasmB64 = injected.__WASM_C_B64
+  if (wasmB64) opts.wasmBinary = b64ToBytes(wasmB64)
+
+  return mod.default(opts)
+}
+
+function getModule(): Promise<CryptoWasmModule> {
+  if (!modulePromise) {
+    // 失败后清空缓存，否则一次网络抖动会让 auto 永远回落到 Rust
+    modulePromise = loadC().catch((e: unknown) => {
+      modulePromise = null
+      throw e
+    })
+  }
+  return modulePromise
+}
+
+// ---------------------------------------------------------------- Rust 版
+
 async function loadRust(): Promise<RustModule> {
   if (!rustPromise) {
     rustPromise = (async () => {
-      // 目标 URL 只能在运行时确定：单文件版是 blob:，普通版是 public/ 下的文件。
-      // 不能把 '/wasm-rs/mfcrypto.js' 写成 import 的字面量 —— tsc 会把它当模块
-      // 去解析，而 public/ 不在 moduleResolution 范围里，直接报 TS2307。
-      const inline = window.__RS_JS_B64
-      let moduleUrl = '/wasm-rs/mfcrypto.js'
-      if (inline) {
-        const src = new TextDecoder().decode(b64ToBytes(inline))
-        moduleUrl = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))
-      }
+      const inline = injected.__RS_JS_B64
+      const moduleUrl = inline ? blobUrlFrom(inline) : '/wasm-rs/mfcrypto.js'
 
-      const mod = (await import(/* @vite-ignore */ moduleUrl)) as RustModule
-
-      // import 已经把模块源码读进内存，blob 可以立刻回收。
-      // 卸载失败时上面就抛出去了，走不到这里，泄漏一个 blob 也无所谓。
+      const mod = await importRuntime<RustModule>(moduleUrl)
       if (inline) URL.revokeObjectURL(moduleUrl)
 
       if (typeof mod.default === 'function') {
-        const bytes = window.__WASM_RS_B64 ? b64ToBytes(window.__WASM_RS_B64) : undefined
+        const bytes = injected.__WASM_RS_B64 ? b64ToBytes(injected.__WASM_RS_B64) : undefined
         if (bytes) {
-          // wasm-bindgen 首选 { module_or_path }；传位置参数会走 deprecated 分支
-          // 打一条 console.warn。老版本只认位置参数，所以留个兜底。
+          // wasm-bindgen 首选 { module_or_path }；位置参数会走 deprecated 分支打警告，
+          // 但老版本只认位置参数，所以留个兜底
           try {
             await mod.default({ module_or_path: bytes })
           } catch {
@@ -106,10 +176,15 @@ async function loadRust(): Promise<RustModule> {
         }
       }
       return mod
-    })()
+    })().catch((e: unknown) => {
+      rustPromise = null
+      throw e
+    })
   }
   return rustPromise
 }
+
+// ---------------------------------------------------------------- 路由
 
 /** C 优先、失败回落 Rust */
 async function withEngine<T>(viaC: () => Promise<T>, viaRust: () => Promise<T>): Promise<T> {
@@ -129,30 +204,16 @@ function requireC(name: string): void {
   }
 }
 
-async function loadModule(): Promise<CryptoWasmModule> {
-  const script = document.createElement('script')
-  script.src = '/wasm/crypto1.js'
-  await new Promise<void>((resolve, reject) => {
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error('Failed to load crypto1.js'))
-    document.head.appendChild(script)
-  })
-
-  const factory = window.CryptoModule
-  if (!factory) throw new Error('CryptoModule not found')
-
-  return factory({
-    locateFile: (path: string) => `/wasm/${path}`,
-  })
+function toKeyHex(key: bigint): string {
+  return (key & 0xFFFFFFFFFFFFn).toString(16).padStart(12, '0')
 }
 
-function getModule(): Promise<CryptoWasmModule> {
-  if (!modulePromise) {
-    modulePromise = loadModule()
-  }
-  return modulePromise
-}
+// ---------------------------------------------------------------- 对外 API
 
+/**
+ * Darkside：两次认证（同一 nt，不同 nr/ar）→ 唯一密钥。
+ * 返回 -1n 表示没找到。
+ */
 export async function wasmMfkey32(
   uid: number, nt: number,
   nr0: number, ar0: number,
@@ -161,40 +222,33 @@ export async function wasmMfkey32(
   return withEngine(
     async () => {
       const mod = await getModule()
-      const result = mod.ccall('mfkey32', 'number', ['number', 'number', 'number', 'number', 'number', 'number'],
-        [uid >>> 0, nt >>> 0, nr0 >>> 0, ar0 >>> 0, nr1 >>> 0, ar1 >>> 0]) as number
-      if (result === -1) return -1n
-      return BigInt(result) & 0xFFFFFFFFFFFFn
+      const result = mod._mfkey32(uid >>> 0, nt >>> 0, nr0 >>> 0, ar0 >>> 0, nr1 >>> 0, ar1 >>> 0)
+      return result === -1n ? -1n : result & 0xFFFFFFFFFFFFn
     },
     async () => {
       const mod = await loadRust()
       // wasm-bindgen 把 i64 映射成 BigInt，失败约定同样是 -1
       const result = mod.mfkey32(uid >>> 0, nt >>> 0, nr0 >>> 0, ar0 >>> 0, nr1 >>> 0, ar1 >>> 0)
-      if (result === -1n) return -1n
-      return BigInt(result) & 0xFFFFFFFFFFFFn
+      return result === -1n ? -1n : result & 0xFFFFFFFFFFFFn
     },
   )
 }
 
+/** 单组 darkside 的候选密钥（最多 4096 条，C 侧缓冲上限） */
 export async function wasmRecover32(
   uid: number, nt: number, nr: number, ar: number,
 ): Promise<string[]> {
   requireC('recover32')
   const mod = await getModule()
-  const count = mod.ccall('recover32', 'number', ['number', 'number', 'number', 'number'],
-    [uid >>> 0, nt >>> 0, nr >>> 0, ar >>> 0]) as number
+  const count = mod._recover32(uid >>> 0, nt >>> 0, nr >>> 0, ar >>> 0)
 
   const keys: string[] = []
-  const getHi = mod.cwrap('get_recovered_key_hi', 'number', ['number']) as (i: number) => number
-  const getLo = mod.cwrap('get_recovered_key_lo', 'number', ['number']) as (i: number) => number
-
   for (let i = 0; i < count; i++) {
-    const hi = (getHi(i) >>> 0) & 0xFFFF
-    const lo = getLo(i) >>> 0
-    const key = (BigInt(hi) << 32n) | BigInt(lo)
-    keys.push(key.toString(16).padStart(12, '0'))
+    const hi = mod._get_recovered_key_hi(i) >>> 0
+    const lo = mod._get_recovered_key_lo(i) >>> 0
+    // 48 位密钥：高 16 位在 hi 的低 16 位里
+    keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
   }
-
   return keys
 }
 
@@ -202,7 +256,7 @@ export async function wasmPrngSuccessor(x: number, n: number): Promise<number> {
   return withEngine(
     async () => {
       const mod = await getModule()
-      return mod.ccall('prng_succ', 'number', ['number', 'number'], [x >>> 0, n]) as number
+      return mod._prng_succ(x >>> 0, n) >>> 0
     },
     async () => {
       const mod = await loadRust()
@@ -214,13 +268,13 @@ export async function wasmPrngSuccessor(x: number, n: number): Promise<number> {
 export async function wasmValidatePrng(nonce: number): Promise<boolean> {
   requireC('prng_validate')
   const mod = await getModule()
-  return (mod.ccall('prng_validate', 'number', ['number'], [nonce >>> 0]) as number) !== 0
+  return mod._prng_validate(nonce >>> 0) !== 0
 }
 
 export async function wasmNonceDistance(from: number, to: number): Promise<number> {
   requireC('nonce_dist')
   const mod = await getModule()
-  return mod.ccall('nonce_dist', 'number', ['number', 'number'], [from >>> 0, to >>> 0]) as number
+  return mod._nonce_dist(from >>> 0, to >>> 0)
 }
 
 export interface HardnestedInput {
@@ -236,28 +290,32 @@ export async function wasmHardnestedSolve(input: HardnestedInput): Promise<strin
   const mod = await getModule()
 
   const numNonces = input.nonces.length
-  const nonceDataSize = numNonces * 5
-  const noncePtr = mod._malloc(nonceDataSize)
-
+  const noncePtr = mod._malloc(numNonces * 5)
   for (let i = 0; i < numNonces; i++) {
     const offset = noncePtr + i * 5
-    mod.setValue(offset, input.nonces[i].nonceEnc, 'i32')
+    // 5 字节一条：uint32 密文 + uint8 奇偶位
+    mod.HEAPU8[offset] = input.nonces[i].nonceEnc & 0xff
+    mod.HEAPU8[offset + 1] = (input.nonces[i].nonceEnc >>> 8) & 0xff
+    mod.HEAPU8[offset + 2] = (input.nonces[i].nonceEnc >>> 16) & 0xff
+    mod.HEAPU8[offset + 3] = (input.nonces[i].nonceEnc >>> 24) & 0xff
     mod.HEAPU8[offset + 4] = input.nonces[i].parEnc
   }
 
   const oddPtr = mod._malloc(input.oddStates.byteLength)
-  mod.HEAPU32.set(input.oddStates, oddPtr / 4)
+  mod.HEAPU32.set(input.oddStates, oddPtr >>> 2)
 
   const evenPtr = mod._malloc(input.evenStates.byteLength)
-  mod.HEAPU32.set(input.evenStates, evenPtr / 4)
+  mod.HEAPU32.set(input.evenStates, evenPtr >>> 2)
 
-  const bfbPtr = mod._malloc(256)
+  const bfbPtr = mod._malloc(input.bestFirstBytes.byteLength)
   mod.HEAPU8.set(input.bestFirstBytes, bfbPtr)
 
-  const result = mod.ccall('hardnested_solve', 'number',
-    ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
-    [input.cuid >>> 0, noncePtr, numNonces, oddPtr, input.oddStates.length, evenPtr, input.evenStates.length, bfbPtr],
-  ) as number
+  const result = mod._hardnested_solve(
+    input.cuid >>> 0, noncePtr, numNonces,
+    oddPtr, input.oddStates.length,
+    evenPtr, input.evenStates.length,
+    bfbPtr,
+  )
 
   mod._free(noncePtr)
   mod._free(oddPtr)
@@ -266,10 +324,9 @@ export async function wasmHardnestedSolve(input: HardnestedInput): Promise<strin
 
   if (result === -1) return null
 
-  const keyHi = mod.ccall('hardnested_get_key_hi', 'number', [], []) as number
-  const keyLo = mod.ccall('hardnested_get_key_lo', 'number', [], []) as number
-  const key = (BigInt(keyHi >>> 0) << 32n) | BigInt(keyLo >>> 0)
-  return key.toString(16).padStart(12, '0')
+  const hi = mod._hardnested_get_key_hi() >>> 0
+  const lo = mod._hardnested_get_key_lo() >>> 0
+  return toKeyHex((BigInt(hi) << 32n) | BigInt(lo))
 }
 
 export async function isWasmAvailable(): Promise<boolean> {

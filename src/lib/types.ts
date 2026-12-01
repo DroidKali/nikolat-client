@@ -120,16 +120,21 @@ export interface DarksideData {
 }
 
 // === Crypto Worker Messages ===
+/** 引擎选择必须随消息传下去：worker 读不到 main thread 的 localStorage */
+export type CryptoEngineName = 'auto' | 'c' | 'rust'
+
 export type CryptoRequest =
-  | { type: 'darkside'; data: DarksideData }
-  | { type: 'nested'; data: NestedData }
-  | { type: 'staticnested'; data: StaticNestedData }
-  | { type: 'hardnested'; data: Uint8Array }
+  | { type: 'darkside'; data: DarksideData; engine?: CryptoEngineName }
+  | { type: 'nested'; data: NestedData; engine?: CryptoEngineName }
+  | { type: 'staticnested'; data: StaticNestedData; engine?: CryptoEngineName }
+  | { type: 'hardnested'; data: Uint8Array; engine?: CryptoEngineName }
 
 export interface CryptoResponse {
   type: string
   keys: string[]
   elapsed: number
+  /** 实际用到的实现：'wasm' 或 'js'（回落） */
+  engine?: string
 }
 
 // === Default Keys ===

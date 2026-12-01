@@ -28,6 +28,7 @@ SRCS=(
 
 EMCC_FLAGS=(
     -s MODULARIZE=1
+    -s EXPORT_ES6=1
     -s EXPORT_NAME="CryptoModule"
     -s EXPORTED_RUNTIME_METHODS='["ccall","cwrap","getValue","setValue","HEAPU8","HEAPU32"]'
     -s EXPORTED_FUNCTIONS='["_malloc","_free"]'
@@ -38,12 +39,17 @@ EMCC_FLAGS=(
     -s NO_EXIT_RUNTIME=1
     -s ENVIRONMENT='web,worker'
     -s FILESYSTEM=0
-    -s PTHREAD_POOL_SIZE='navigator.hardwareConcurrency||4'
-    -pthread
     --no-entry
 )
 
-echo "=== Building crypto1.wasm (with pthreads) ==="
+# 单线程构建：
+# 之前用 -pthread，代价是必须提供 SharedArrayBuffer，也就是站点要发
+# COOP/COEP 头（需要 crossOriginIsolated）。GitHub Pages 这类静态托管给不了，
+# 于是 C 引擎在任何普通部署下都加载失败 —— 接进 UI 也等于没接。
+# hardnested 的并行只是加速，去掉后 hardnested_bruteforce.c 走串行分支
+# （见那里的 __EMSCRIPTEN_PTHREADS__ 判断），结果一致，只是慢。
+
+echo "=== Building crypto1.wasm (single-threaded, ES module) ==="
 
 emcc "${COMMON_FLAGS[@]}" \
      "${SRCS[@]}" \

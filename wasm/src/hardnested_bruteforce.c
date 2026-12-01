@@ -52,7 +52,9 @@ THE SOFTWARE.
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
+#ifdef __EMSCRIPTEN_PTHREADS__
 #include <pthread.h>
+#endif
 #include <string.h>
 #include <stdlib.h>
 
@@ -353,7 +355,9 @@ bool brute_force_bs(float *bf_rate, statelist_t *candidates, uint32_t cuid, uint
         return false;
 #endif
 
+#ifdef __EMSCRIPTEN_PTHREADS__
     pthread_t threads[num_brute_force_threads];
+#endif
     struct args {
         bool silent;
         int thread_ID;
@@ -372,12 +376,20 @@ bool brute_force_bs(float *bf_rate, statelist_t *candidates, uint32_t cuid, uint
         thread_args[i].maximum_states = maximum_states;
         thread_args[i].nonces = nonces;
         thread_args[i].best_first_bytes = best_first_bytes;
+#ifdef __EMSCRIPTEN_PTHREADS__
         pthread_create(&threads[i], NULL, crack_states_thread, (void *)&thread_args[i]);
+#else
+        // 无 pthread（单线程 wasm 构建）：按 thread_ID 顺序串行跑。
+        // 每个 thread 只处理 bucket[i], bucket[i+n], ...，所以串行与并行结果一致，只是慢。
+        crack_states_thread((void *)&thread_args[i]);
+#endif
     }
 
+#ifdef __EMSCRIPTEN_PTHREADS__
     for (uint32_t i = 0; i < num_brute_force_threads; i++) {
         pthread_join(threads[i], 0);
     }
+#endif
 
     free(buckets);
     buckets = NULL;

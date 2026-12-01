@@ -65,9 +65,13 @@ export function SettingsPage() {
             </select>
           </div>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            C 版实现了全部算法，但依赖 pthread / SharedArrayBuffer；Rust 版零依赖、体积小，
+            C 版是真正的 crapto1，单线程构建，任何静态托管都能跑；Rust 版零依赖、体积小，
             目前只导出 mfkey32（darkside）和 prng_succ。选中 Rust 时，nested / nonce 距离 /
             hardnested 会明确报错，不会退化成错误结果。
+          </p>
+          <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+            目前只有 <b>darkside</b> 真正走 wasm（含 C→Rust 回落）；nested / staticnested
+            仍在用本地 JS 实现，尚未切换。
           </p>
         </div>
       </section>

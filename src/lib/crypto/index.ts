@@ -1,5 +1,6 @@
 import type { CryptoRequest, CryptoResponse } from '@/lib/types'
 import CryptoWorker from './worker?worker&inline'
+import { getEngine } from './wasm-loader'
 
 export class CryptoSolver {
   private worker: Worker | null = null
@@ -29,7 +30,8 @@ export class CryptoSolver {
 
       worker.addEventListener('message', onMessage)
       worker.addEventListener('error', onError)
-      worker.postMessage(request)
+      // engine 必须显式传：worker 里没有 localStorage，读不到设置页的选择
+      worker.postMessage({ ...request, engine: getEngine() })
     })
   }
 
