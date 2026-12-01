@@ -217,12 +217,22 @@ export function parseNestedDist(data: Uint8Array): NestedDistResult {
 }
 
 export function parseNestedNt(data: Uint8Array): NestedNtResult {
+  // 源码 bytes2Nested2Obj 的不变式：(len - 4) % 8 === 0
+  // 布局：uid(4) 之后每 8 字节一组 { ntp(4), ks1(4) }
+  //   注意：设备给的是 ntp（明文 nonce）和 ks1（密钥流），不是密文。
+  //   solver 需要的是密文，所以 nt2 = ntp ^ ks1。
+  if (data.length < 12 || (data.length - 4) % 8 !== 0) {
+    return { nonces: [] }
+  }
+
   const nonces: { nt1: number; nt2: number; par: number }[] = []
-  for (let i = 0; i + 9 <= data.length; i += 9) {
+  for (let i = 4; i + 8 <= data.length; i += 8) {
+    const ntp = bytes2num(data, i, 4)
+    const ks1 = bytes2num(data, i + 4, 4)
     nonces.push({
-      nt1: bytes2num(data, i, 4),
-      nt2: bytes2num(data, i + 4, 4),
-      par: data[i + 8],
+      nt1: ntp,
+      nt2: (ntp ^ ks1) >>> 0,
+      par: 0,
     })
   }
   return { nonces }

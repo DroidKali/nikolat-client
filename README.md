@@ -69,7 +69,11 @@ needs Chrome / Edge (Web Bluetooth API). Firefox doesn't do BLE.
 | **darkside** | mfkey32 — recover key from failed auth | <1s |
 | **nested** | mfkey64 — known key → unknown key via nonce distance | <1s |
 | **static nested** | weak PRNG → recover from static nonces | <1s |
-| **hardnested** | bitflip analysis + brute force 2^20 candidates | ~5-30s |
+| **hardnested** | ⚠️ **未实现** — 缺 bitflip 表缩减，调用会明确报错 | — |
+
+> hardnested 的 WASM 层（`wasm/src/api.c` 的 `hardnested_solve`）只做最后一步
+> 笛卡尔积暴破，候选状态数组要由 TS 侧提供；而把 2^48 压到 2^20 的 bitflip 表缩减
+> 尚未实现。所以现在点 hardnested 会直接告诉你“未实现”，不会静默返回空。
 
 all crypto runs client-side. no key leaves the browser.
 
@@ -108,7 +112,17 @@ open http://localhost:5173/bench.html
 BLE service 0000AE00    write → AE01    notify ← AE02
 ```
 
-frames are `[CMD, LEN, ...DATA]`. 50+ commands — auth, read, write, darkside collect, nested collect, hardnested nonces. see `src/lib/protocol/commands.ts`.
+frame layout — 与小程序 `packetU8Buffer` 一致，**不是** `[CMD, LEN, ...DATA]`：
+
+```
+01 0B cmd status lenH lenL crcH crcL  payload…  17 04
+      │      │            │                        └─ 包尾
+      │      │            └─ CRC-16/CCITT-FALSE，覆盖含包尾的整帧，CRC 位先置 0
+      │      └─ 数据长度，大端
+      └─ status 0 = OK（0x67 读 OTP 特殊：102 = 成功）
+```
+
+50+ commands — auth, read, write, darkside collect, nested collect, hardnested nonces. see `src/lib/protocol/commands.ts`.
 
 ## why
 

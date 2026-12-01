@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  # C 版 WASM（Emscripten + PM3 crapto1）
+  wasm-c:
+    name: wasm · C
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 用 emsdk 镜像编译
+        run: |
+          docker run --rm \
+            -v "$PWD":/src -w /src \
+            emscripten/emsdk:latest \
+            bash wasm/build.sh
+
+      - name: 校验产物
+        run: |
+          set -e
+          test -f public/wasm/crypto1.js
+          test -f public/wasm/crypto1.wasm
+          node -e '
+            const fs = require("fs");
+            const b = fs.readFileSync("public/wasm/crypto1.wasm");
+            if (b.readUInt32BE(0) !== 0x0061736d) throw new Error("不是合法 wasm");
+            if (b.length < 10000) throw new Error("wasm 体积异常: " + b.length);
+            console.log("crypto1.wasm", b.length, "bytes · magic OK");
+          '
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wasm-c
+          path: public/wasm/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Rust 版 WASM（wasm-bindgen）
+  wasm-rs:
+    name: wasm · Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 装 wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: 装 wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: 编译
+        working-directory: wasm-rs
+        run: wasm-pack build --target web --release --out-dir ../public/wasm-rs
+
+      - name: 校验产物
+        run: |
+          set -e
+          test -f public/wasm-rs/mfcrypto.js
+          test -f public/wasm-rs/mfcrypto_bg.wasm
+          node -e '
+            const fs = require("fs");
+            const b = fs.readFileSync("public/wasm-rs/mfcrypto_bg.wasm");
+            if (b.readUInt32BE(0) !== 0x0061736d) throw new Error("不是合法 wasm");
+            console.log("mfcrypto_bg.wasm", b.length, "bytes · magic OK");
+          '
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wasm-rs
+          path: |
+            public/wasm-rs/mfcrypto.js
+            public/wasm-rs/mfcrypto_bg.wasm
+            public/wasm-rs/mfcrypto.d.ts
+          retention-days: 7
+          if-no-files-found: error
+
+  # 类型检查 + 构建
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    needs: [wasm-c, wasm-rs]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: wasm-c
+          path: public/wasm
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: wasm-rs
+          path: public/wasm-rs
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # build = tsc -b && vite build，类型错误会在这里挂掉
+      - name: Typecheck & build
+        run: npm run build
+
+      - name: 确认 wasm 进了 dist
+        run: |
+          set -e
+          ls -la dist/wasm dist/wasm-rs
+          test -f dist/wasm/crypto1.wasm
+          test -f dist/wasm-rs/mfcrypto_bg.wasm
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7

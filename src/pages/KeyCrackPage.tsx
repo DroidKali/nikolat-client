@@ -277,8 +277,8 @@ export function KeyCrackPage() {
                       addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: WASM 模块待实现`))
                     }
                   }
-                } catch {
-                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: hardnested 失败`))
+                } catch (e) {
+                  addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: hardnested 跳过 —— ${e instanceof Error ? e.message : '未知错误'}`))
                 }
               }
             }

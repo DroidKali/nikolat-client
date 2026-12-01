@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（需已存在），例如 v0.1.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  release:
+    name: build & publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0          # --generate-notes 需要完整历史
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: 编译 C 版 WASM
+        run: |
+          docker run --rm \
+            -v "$PWD":/src -w /src \
+            emscripten/emsdk:latest \
+            bash wasm/build.sh
+
+      - name: 编译 Rust 版 WASM
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+          cd wasm-rs
+          wasm-pack build --target web --release --out-dir ../public/wasm-rs
+
+      - name: 依赖
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: 构建（含类型检查）
+        run: npm run build
+
+      - name: 打包单文件版
+        run: npm run build:single
+
+      - name: 准备发布产物
+        id: pack
+        run: |
+          set -e
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          test -f dist-single/index.html
+          cp dist-single/index.html "nikolat-client-$TAG.html"
+          ( cd dist && zip -qr "../nikolat-client-$TAG-web.zip" . )
+          ls -lh "nikolat-client-$TAG.html" "nikolat-client-$TAG-web.zip"
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="${{ steps.pack.outputs.tag }}"
+          FILES="nikolat-client-$TAG.html nikolat-client-$TAG-web.zip"
+
+          # 重跑时幂等：已存在就覆盖附件，不存在才创建
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES \
+              --title "$TAG" \
+              --generate-notes \
+              --verify-tag
+          fi

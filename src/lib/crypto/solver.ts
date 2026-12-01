@@ -164,13 +164,19 @@ export function solveStaticNested(data: StaticNestedData): string[] {
   return uniqueKeys(allKeys)
 }
 
-// ---- Hardnested attack (placeholder) ----
+// ---- Hardnested attack (not implemented) ----
 
 export function solveHardnested(_nonces: Uint8Array): string[] {
-  // Hardnested is extremely complex (bit-flip tables, probabilistic analysis).
-  // This placeholder returns empty; a full implementation would require:
-  // 1. Build bit-flip probability tables from collected nonces
-  // 2. Use sum property to filter LFSR states
-  // 3. Brute-force remaining candidates
-  return []
+  // 尚未实现，且不能假装成功：返回空数组会被上层当成"没找到密钥"，
+  // 用户会以为是卡的问题而不是代码的问题。这里直接抛，让 UI 显示真实原因。
+  //
+  // 要真正实现，缺的是 bitflip 表缩减这一步（不是 WASM 那层）：
+  // 1. 由采集到的 nonces 统计每个字节的 Sum(a8) 置信度
+  // 2. 用 bitflip 表把 2^48 状态压到 ~2^20 候选（PM3 用的是 GB 级预计算表）
+  // 3. 把候选 odd/even 状态数组交给 wasmHardnestedSolve() 做笛卡尔积暴破
+  // wasm/src/api.c 里的 hardnested_solve 只负责第 3 步。
+  throw new Error(
+    'hardnested 尚未实现：缺少 bitflip 表缩减（wasm 只提供最后一步暴破）。' +
+    '请先用 staticnested / darkside，或改用桌面端 pm3。',
+  )
 }
