@@ -115,7 +115,6 @@ for (const c of cases) {
 {
   const uid = 0x12345678
   const nt = 0x11223344
-  const key = 0xffffffffffffn
   // 用 crypto1_keystream 无法造 (nr, ar)，这里只确认函数可调用且参数不炸
   const r = mod._mfkey32(uid, nt, 0, 0, 0, 0)
   if (typeof r !== 'bigint') throw new Error('mfkey32 返回值不是 BigInt，i64 会被截断')
