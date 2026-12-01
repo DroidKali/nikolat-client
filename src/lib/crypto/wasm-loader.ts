@@ -17,6 +17,9 @@ interface CryptoWasmModule {
   _recover32: (uid: number, nt: number, nr: number, ar: number) => number
   _get_recovered_key_hi: (idx: number) => number
   _get_recovered_key_lo: (idx: number) => number
+  _nested_recover: (uid: number, nt: number, ntEnc: number) => number
+  _nested_key_hi: (idx: number) => number
+  _nested_key_lo: (idx: number) => number
   _prng_succ: (x: number, n: number) => number
   _prng_validate: (nonce: number) => number
   _nonce_dist: (from: number, to: number) => number
@@ -247,6 +250,29 @@ export async function wasmRecover32(
     const hi = mod._get_recovered_key_hi(i) >>> 0
     const lo = mod._get_recovered_key_lo(i) >>> 0
     // 48 位密钥：高 16 位在 hi 的低 16 位里
+    keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
+  }
+  return keys
+}
+
+/**
+ * nested / staticnested 的候选密钥集合（一组 nonce 的解）。
+ *
+ * 输入是「明文 nT」和「同一个 nT 的密文」，C 侧用 lfsr_recovery32 反推状态再
+ * 回滚成密钥。单组会给出 2^18 量级的候选 —— 这是算法的固有性质，不是 bug，
+ * 必须拿多组求交集才能定位唯一密钥（见 worker 里的 intersect）。
+ *
+ * Rust 版没导出这个函数，engine=rust 时会明确报错。
+ */
+export async function wasmNestedRecover(uid: number, nt: number, ntEnc: number): Promise<string[]> {
+  requireC('nested_recover')
+  const mod = await getModule()
+  const count = mod._nested_recover(uid >>> 0, nt >>> 0, ntEnc >>> 0)
+
+  const keys: string[] = []
+  for (let i = 0; i < count; i++) {
+    const hi = mod._nested_key_hi(i) >>> 0
+    const lo = mod._nested_key_lo(i) >>> 0
     keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
   }
   return keys

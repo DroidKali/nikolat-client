@@ -70,8 +70,9 @@ export function SettingsPage() {
             hardnested 会明确报错，不会退化成错误结果。
           </p>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            目前只有 <b>darkside</b> 真正走 wasm（含 C→Rust 回落）；nested / staticnested
-            仍在用本地 JS 实现，尚未切换。
+            darkside / nested / staticnested 都走 C 引擎（darkside 还能回落 Rust）。
+            nested 类单组 nonce 只能压到 2<sup>18</sup> 量级候选，要两组以上求交集才唯一 ——
+            候选不唯一时不会填入密钥，只会提示还需要更多组。
           </p>
         </div>
       </section>

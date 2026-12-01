@@ -10,7 +10,7 @@
  */
 import type { CryptoRequest, CryptoResponse, DarksideData } from '@/lib/types'
 import { solveDarkside, solveHardnested, solveNested, solveStaticNested } from './solver'
-import { setEngine, wasmMfkey32 } from './wasm-loader'
+import { setEngine, wasmMfkey32, wasmNestedRecover } from './wasm-loader'
 
 function toHex(key: bigint): string {
   return (key & 0xFFFFFFFFFFFFn).toString(16).padStart(12, '0')
@@ -45,6 +45,46 @@ async function darksideViaWasm(data: DarksideData): Promise<string[] | null> {
   }
 }
 
+/**
+ * nested / staticnested 走 wasm。
+ *
+ * 单组 nonce 只能压到 2^18 量级的候选 —— 这是 lfsr_recovery32 的固有性质，
+ * 不是实现缺陷。必须多组求交集才可能唯一定位，通常两组就够
+ * （2^18 × 2^18 / 2^48 远小于 1）。
+ *
+ * 所以这里返回的可能是「一大坨候选」：调用方必须检查 length === 1 才能当作
+ * 找到了密钥，否则只能当成「还需更多组」。
+ *
+ * null = wasm 不可用（该回落 JS）；数组 = wasm 的结论。
+ */
+async function nestedViaWasm(
+  uid: number,
+  pairs: Array<{ nt: number; ntEnc: number }>,
+): Promise<string[] | null> {
+  if (!pairs.length) return null
+
+  try {
+    let acc: Set<string> | null = null
+    for (const p of pairs) {
+      const cur = new Set(await wasmNestedRecover(uid, p.nt, p.ntEnc))
+      if (acc === null) {
+        acc = cur
+      } else {
+        const next = new Set<string>()
+        for (const k of acc) {
+          if (cur.has(k)) next.add(k)
+        }
+        acc = next
+      }
+      // 收敛到唯一解，剩下的组不用再算
+      if (acc.size <= 1) break
+    }
+    return acc ? [...acc] : []
+  } catch {
+    return null
+  }
+}
+
 self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
   const start = performance.now()
   const req = e.data
@@ -54,29 +94,58 @@ self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
 
   let keys: string[] = []
   let engine = 'js'
+  let error: string | undefined
 
-  switch (req.type) {
-    case 'darkside': {
-      const viaWasm = await darksideViaWasm(req.data)
-      if (viaWasm !== null) {
-        keys = viaWasm
-        engine = 'wasm'
-      } else {
-        keys = solveDarkside(req.data)
+  try {
+    switch (req.type) {
+      case 'darkside': {
+        const viaWasm = await darksideViaWasm(req.data)
+        if (viaWasm !== null) {
+          keys = viaWasm
+          engine = 'wasm'
+        } else {
+          keys = solveDarkside(req.data)
+        }
+        break
       }
-      break
+      case 'nested': {
+        const d = req.data
+        // 采集给的是 {nt1: 明文 nT, nt2: 密文}，ks 就是两者的 XOR
+        const viaWasm = await nestedViaWasm(
+          d.uid,
+          d.cores.map((c) => ({ nt: c.nt1 >>> 0, ntEnc: c.nt2 >>> 0 })),
+        )
+        if (viaWasm !== null) {
+          keys = viaWasm
+          engine = 'wasm'
+        } else {
+          keys = solveNested(d)
+        }
+        break
+      }
+      case 'staticnested': {
+        const d = req.data
+        const viaWasm = await nestedViaWasm(
+          d.uid,
+          d.cores.map((c) => ({ nt: c.nt1 >>> 0, ntEnc: c.nt2 >>> 0 })),
+        )
+        if (viaWasm !== null) {
+          keys = viaWasm
+          engine = 'wasm'
+        } else {
+          keys = solveStaticNested(d)
+        }
+        break
+      }
+      case 'hardnested':
+        keys = solveHardnested(req.data)
+        break
     }
-    case 'nested':
-      // TODO(crypto): 仍是 solver.ts 的手搓实现；C 侧 mfkey64 也不可用，等一起修
-      keys = solveNested(req.data)
-      break
-    case 'staticnested':
-      // TODO(crypto): 同上，staticnested 要先修实现
-      keys = solveStaticNested(req.data)
-      break
-    case 'hardnested':
-      keys = solveHardnested(req.data)
-      break
+  } catch (err) {
+    // 不能让异常变成 unhandled rejection：那样主线程的 Promise 永远 pending，
+    // 页面表现就是「点了没反应」，比报错还难查。
+    error = err instanceof Error ? err.message : String(err)
+    keys = []
   }
 
   const response: CryptoResponse = {
@@ -84,6 +153,7 @@ self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
     keys,
     elapsed: performance.now() - start,
     engine,
+    ...(error ? { error } : {}),
   }
 
   self.postMessage(response)

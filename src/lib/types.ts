@@ -135,6 +135,8 @@ export interface CryptoResponse {
   elapsed: number
   /** 实际用到的实现：'wasm' 或 'js'（回落） */
   engine?: string
+  /** worker 里抛出的异常信息。有值时 keys 必为空。 */
+  error?: string
 }
 
 // === Default Keys ===

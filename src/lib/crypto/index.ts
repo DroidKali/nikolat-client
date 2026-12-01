@@ -19,7 +19,13 @@ export class CryptoSolver {
       const onMessage = (e: MessageEvent<CryptoResponse>) => {
         worker.removeEventListener('message', onMessage)
         worker.removeEventListener('error', onError)
-        resolve(e.data)
+        // worker 内部抛出的异常会包在响应里回来（见 worker.ts 的 catch），
+        // 这里转成 reject，让调用方的 catch 能拿到真实原因
+        if (e.data.error) {
+          reject(new Error(e.data.error))
+        } else {
+          resolve(e.data)
+        }
       }
 
       const onError = (e: ErrorEvent) => {

@@ -69,99 +69,31 @@ export function solveDarkside(data: DarksideData): string[] {
   return uniqueKeys(allKeys)
 }
 
-// ---- Nested attack (mfkey64) ----
+// ---- Nested / static nested ----
+//
+// 这里原来有一套手搓实现（2^24 次 JS 循环 + 自己推的 LFSR 状态反推）。核实后
+// 发现它不成立：staticnested 那条读了两组密文却只用了第一组，注释里写的
+// 「XOR reveals XOR of keystreams」在代码里没有任何体现。
+//
+// 正确算法需要 lfsr_recovery32（Crapto1 论文里的 LFSR 反向状态恢复），JS 侧
+// 没有这个基元，硬凑出来的结果必然不可信。而不可信的密钥比没有密钥更危险 ——
+// 它会被填进 keyMap，最后拿去写卡。
+//
+// 所以这里直接抛错，走 C 引擎的 nested_recover（wasm/src/api.c，参考
+// Proxmark3 RRG 的 staticnested_1nt.c）。
 
-export function solveNested(data: NestedData): string[] {
-  const { uid, dist, cores } = data
-  const allKeys: bigint[] = []
-
-  for (const nonce of cores) {
-    const { nt1, nt2 } = nonce
-
-    // nt2 is encrypted; compute expected nonce from known distance
-    const ntExpected = prngSuccessor(nt1, dist) >>> 0
-
-    // ks = nt2 ^ ntExpected
-    const ks1 = (nt2 ^ ntExpected) >>> 0
-
-    // For each potential state that generates ks1
-    for (let odd = 0; odd < (1 << 24); odd++) {
-      if (filter(odd) !== ((ks1 >>> 31) & 1)) continue
-
-      const s: Crypto1State = { odd, even: 0 }
-      let valid = true
-
-      for (let i = 1; i < 32; i++) {
-        const targetBit = (ks1 >>> (31 - i)) & 1
-        const fb = parity32((s.odd & 0x29CE5C) ^ (s.even & 0x870804))
-        const inBit = (uid >>> (31 - i + 1)) & 1
-        s.even = ((s.even << 1) | (fb ^ inBit)) >>> 0
-        const tmp = s.odd
-        s.odd = s.even
-        s.even = tmp
-        if (filter(s.odd) !== targetBit) {
-          valid = false
-          break
-        }
-      }
-      if (!valid) continue
-
-      // Validate parity if available
-      const sCopy: Crypto1State = { odd: s.odd, even: s.even }
-      lfsrRollbackWord(sCopy, uid ^ ntExpected, false)
-      allKeys.push(stateToKey(sCopy))
-    }
-  }
-
-  return uniqueKeys(allKeys)
+export function solveNested(_data: NestedData): string[] {
+  throw new Error(
+    'nested 需要 C 引擎的 lfsr_recovery32；JS 侧实现不可靠，已移除。' +
+    '请到设置里把加密引擎切回 auto / c。',
+  )
 }
 
-// ---- Static nested attack ----
-
-export function solveStaticNested(data: StaticNestedData): string[] {
-  const { uid, cores } = data
-  const allKeys: bigint[] = []
-
-  if (cores.length < 2) return []
-
-  const nt1 = cores[0].nt1 >>> 0
-  const nt2a = cores[0].nt2 >>> 0
-  const nt2b = cores[1].nt2 >>> 0
-
-  // For static nonce cards, nt doesn't change between attempts.
-  // XOR of two encrypted nonces reveals XOR of keystreams.
-  // This can be used with known plaintext (the nonce) to narrow key space.
-  // XOR of encrypted nonces constrains search space: same keystream prefix
-  const _ksDiff = (nt2a ^ nt2b) >>> 0
-  void _ksDiff
-
-  // For each candidate LFSR state
-  for (let odd = 0; odd < (1 << 24); odd++) {
-    if (filter(odd) !== ((nt2a >>> 31) & 1)) continue
-
-    const s: Crypto1State = { odd, even: 0 }
-    let valid = true
-
-    for (let i = 1; i < 32; i++) {
-      const targetBit = (nt2a >>> (31 - i)) & 1
-      const fb = parity32((s.odd & 0x29CE5C) ^ (s.even & 0x870804))
-      s.even = ((s.even << 1) | fb) >>> 0
-      const tmp = s.odd
-      s.odd = s.even
-      s.even = tmp
-      if (filter(s.odd) !== targetBit) {
-        valid = false
-        break
-      }
-    }
-    if (!valid) continue
-
-    const sCopy: Crypto1State = { odd: s.odd, even: s.even }
-    lfsrRollbackWord(sCopy, uid ^ nt1, false)
-    allKeys.push(stateToKey(sCopy))
-  }
-
-  return uniqueKeys(allKeys)
+export function solveStaticNested(_data: StaticNestedData): string[] {
+  throw new Error(
+    'staticnested 需要 C 引擎的 lfsr_recovery32；JS 侧实现不可靠，已移除。' +
+    '请到设置里把加密引擎切回 auto / c。',
+  )
 }
 
 // ---- Hardnested attack (not implemented) ----

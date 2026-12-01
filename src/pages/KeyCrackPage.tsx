@@ -202,10 +202,14 @@ export function KeyCrackPage() {
                     cores: parsed.nonces,
                   }
                   const result = await solverRef.current.solve({ type: 'nested', data: nestedData })
-                  if (result.keys.length > 0) {
+                  if (result.keys.length === 1) {
                     updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: result.keys[0] }
                     setKeyMap({ ...updatedKeys })
-                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
+                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
+                  } else if (result.keys.length > 1) {
+                    // 单组 nonce 只能压到 2^18 量级，多组交集才算数。
+                    // 这里绝不能拿 keys[0] 当真 —— 那只是候选之一。
+                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys.length} 个候选，无法唯一确定（多采几组 nonce）`))
                   } else {
                     addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
                   }
@@ -239,10 +243,12 @@ export function KeyCrackPage() {
                     cores: parsed.nonces,
                   }
                   const result = await solverRef.current.solve({ type: 'staticnested', data: staticData })
-                  if (result.keys.length > 0) {
+                  if (result.keys.length === 1) {
                     updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: result.keys[0] }
                     setKeyMap({ ...updatedKeys })
-                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms)`))
+                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
+                  } else if (result.keys.length > 1) {
+                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys.length} 个候选，无法唯一确定（多采几组 nonce）`))
                   } else {
                     addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
                   }

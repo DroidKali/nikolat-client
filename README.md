@@ -82,9 +82,22 @@ all crypto runs client-side. no key leaves the browser.
 two implementations, switch in ⚙️ 设置 → 加密引擎:
 
 - `auto`（默认）— C 优先，C 加载失败才回落 Rust
-- `c` — 全功能，但需要 pthread / SharedArrayBuffer
+- `c` — 全功能，单线程构建，普通静态托管就能跑（不需要 COOP/COEP）
 - `rust` — 零依赖 27KB，但只导出 mfkey32 和 prng_succ；
   选它时 nested / nonce 距离 / hardnested 会直接报错，不会算出错误结果
+
+哪些攻击真的走 wasm：
+
+| 攻击 | 引擎 | 说明 |
+|---|---|---|
+| darkside | C → Rust → JS | mfkey32，两组 nonce 交叉验证 |
+| nested | C | 每组 nonce 给 2^18 量级候选，多组求交集 |
+| staticnested | C | 同上（`nested_recover`，参考 RRG `staticnested_1nt.c`） |
+| hardnested | — | 缺 bitflip 表缩减，直接报错 |
+
+nested 类的结果只有在候选唯一（length === 1）时才会被采用；多于一个候选时
+UI 只提示「还需更多组 nonce」，不会拿 `keys[0]` 凑数 —— 错误的密钥会被写进
+keyMap 然后拿去写卡，比没有密钥危险得多。
 
 
 | | C (Emscripten) | Rust (wasm-bindgen) |

@@ -58,33 +58,59 @@ int64_t mfkey32(uint32_t uid, uint32_t nt, uint32_t nr0, uint32_t ar0, uint32_t 
 }
 
 // ============================================================
-// mfkey64: Nested attack key recovery
-// Given uid, nt1, nt2_enc, par from nested auth
+// nested / staticnested：已知明文 nT 及其对应的密钥流
+//
+// 这两个在数学上是同一个问题：
+//   nested       — nT 每次不同，但采集直接给出明文 ntp 和 ks
+//   staticnested — nT 固定（FM11RF08S 走 backdoor 拿到明文）
+// 都退化成「ks1 = nt ^ nt_enc，反推候选 key」，区别只在多组结果怎么合并
+// （求交集，交给调用方做，不在这里做）。
+//
+// 参考实现：Proxmark3 RRG tools/mfc/card_only/staticnested_1nt.c。
+// 它的前提正是「后门或其它途径已知明文 nT」，与 MiniCopy 0x82 的返回一致。
+//
+// 原来的 mfkey64 已删除：它把 ks2 猜成 nt2_enc ^ uid（注释自己写着
+// "approximation"），再用「不是 0 也不是全 F」当校验，返回的是垃圾。
+// 宁可没有，也不要给出一个看着像密钥的东西。
 // ============================================================
+#define NESTED_BUF_SIZE (1 << 18)   // 2^18，与 RRG 的 KEY_SPACE_SIZE 一致
+static uint64_t nested_buf[NESTED_BUF_SIZE];   // 零初始化，进 BSS，不占文件体积
+static int nested_count = 0;
+
 EMSCRIPTEN_KEEPALIVE
-int64_t mfkey64(uint32_t uid, uint32_t nt1, uint32_t nt2_enc, uint8_t par) {
-    uint64_t key = -1;
+int nested_recover(uint32_t uid, uint32_t nt, uint32_t nt_enc) {
+    nested_count = 0;
 
-    // nt2_enc = nt2_real ^ ks
-    // We need to find key that produces this keystream
-    struct Crypto1State *revstate;
-    uint32_t ks2 = nt2_enc ^ uid;  // approximation; real nested uses PRNG distance
+    uint32_t ks1 = nt ^ nt_enc;
+    struct Crypto1State *rev = lfsr_recovery32(ks1, nt ^ uid);
+    if (!rev) return 0;
 
-    revstate = lfsr_recovery64(ks2, 0);
-    if (!revstate) return -1;
-
-    for (struct Crypto1State *p = revstate; (p->odd | p->even) != 0; ++p) {
-        uint64_t candidate;
-        crypto1_get_lfsr(p, &candidate);
-        // basic validation
-        if (candidate != 0 && candidate != 0xFFFFFFFFFFFFULL) {
-            key = candidate;
-            break;
+    struct Crypto1State *start = rev;
+    while ((rev->odd != 0 || rev->even != 0) && nested_count < NESTED_BUF_SIZE) {
+        lfsr_rollback_word(rev, nt ^ uid, 0);
+        uint64_t lfsr = 0;
+        crypto1_get_lfsr(rev, &lfsr);
+        // 0 和全 F 是退化密钥，真实卡上不会出现
+        if (lfsr != 0 && lfsr != 0xFFFFFFFFFFFFULL) {
+            nested_buf[nested_count++] = lfsr;
         }
+        rev++;
     }
 
-    free(revstate);
-    return (int64_t)key;
+    free(start);
+    return nested_count;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t nested_key_hi(int idx) {
+    if (idx < 0 || idx >= nested_count) return 0;
+    return (uint32_t)(nested_buf[idx] >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t nested_key_lo(int idx) {
+    if (idx < 0 || idx >= nested_count) return 0;
+    return (uint32_t)(nested_buf[idx] & 0xFFFFFFFF);
 }
 
 // ============================================================
