@@ -42,7 +42,14 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
     setEditingCell(null)
   }, [editValue, onEdit])
 
-  let globalBlock = 0
+  // 每个扇区的首块编号。之前用的是 render 期间自增的计数器，
+  // React 并发渲染下可能被重跑，属于不纯的写法；这里改成纯计算。
+  const blockBase: number[] = []
+  let accBlock = 0
+  for (const blocks of data) {
+    blockBase.push(accBlock)
+    accBlock += blocks.length
+  }
 
   return (
     <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
@@ -58,7 +65,7 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
         <tbody>
           {data.map((blocks, sector) =>
             blocks.map((hex, blockIdx) => {
-              const blkNum = globalBlock++
+              const blkNum = blockBase[sector] + blockIdx
               const isTrailer = highlightSectorTrailer && blockIdx === blocks.length - 1
               const cellKey = `${sector}-${blockIdx}`
               const status = readStatus?.[cellKey] ?? 'ok'

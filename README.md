@@ -79,7 +79,13 @@ all crypto runs client-side. no key leaves the browser.
 
 ## wasm
 
-two implementations, pick one:
+two implementations, switch in ⚙️ 设置 → 加密引擎:
+
+- `auto`（默认）— C 优先，C 加载失败才回落 Rust
+- `c` — 全功能，但需要 pthread / SharedArrayBuffer
+- `rust` — 零依赖 27KB，但只导出 mfkey32 和 prng_succ；
+  选它时 nested / nonce 距离 / hardnested 会直接报错，不会算出错误结果
+
 
 | | C (Emscripten) | Rust (wasm-bindgen) |
 |---|---|---|

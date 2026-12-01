@@ -27,6 +27,9 @@ const rsJs = readFileSync(join(root, 'public', 'wasm-rs', 'mfcrypto.js'), 'utf8'
 
 const cWasmB64 = cWasm.toString('base64')
 const rsWasmB64 = rsWasm.toString('base64')
+// Rust 版没有像 C 版那样内联成 <script>（它是 ES module，内联了也用不了），
+// 这里把源码转成 base64 交给运行时，由 wasm-loader 还原成 blob URL 再 import。
+const rsJsB64 = Buffer.from(rsJs, 'utf8').toString('base64')
 
 // Build an inline script that:
 // 1. Makes WASM bytes available as globals
@@ -37,6 +40,7 @@ const embedScript = `
 // === Embedded WASM (base64) ===
 window.__WASM_C_B64 = "${cWasmB64}";
 window.__WASM_RS_B64 = "${rsWasmB64}";
+window.__RS_JS_B64 = "${rsJsB64}";
 
 window.__wasmFromB64 = function(b64) {
   var bin = atob(b64);

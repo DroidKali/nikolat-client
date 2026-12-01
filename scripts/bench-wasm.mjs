@@ -3,7 +3,6 @@
  * Tests core Crypto-1 operations in Node.js.
  */
 import { readFile } from 'fs/promises'
-import { WASI } from 'wasi'
 
 const fmt = (n) => n.toLocaleString()
 
@@ -45,18 +44,6 @@ async function loadC() {
   } catch {
     return null
   }
-}
-
-// ---- Pure JS baseline (same algorithm) ----
-function jsFilter(st) {
-  const x = ((st>>>1)&0xf)|((st>>>2)&0xf0)|((st>>>3)&0xf00)|((st>>>4)&0xf000)|((st>>>5)&0xf0000)
-  function shr(v, s) { return s >= 32 ? 0 : v >>> s }
-  let f
-  f = shr(0xf22c0, (x & 0xf) << 1) & 3
-  f = shr(0x6c9c0, (((x >> 4) & 0xf) | (f << 4)) << 1) & 3
-  f = shr(0x3c8b0, (((x >> 8) & 0xf) | (f << 4)) << 1) & 3
-  f = shr(0x3e8d0, (((x >> 12) & 0xf) | (f << 4)) << 1) & 3
-  return shr(0xa23e8, (((x >> 16) & 0xf) | (f << 4)) << 1) & 1
 }
 
 function jsPrngSucc(x, n) {

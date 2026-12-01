@@ -41,5 +41,5 @@ export class CryptoSolver {
   }
 }
 
-export { isWasmAvailable, wasmRecover32, wasmMfkey32, wasmPrngSuccessor, wasmValidatePrng, wasmNonceDistance, wasmHardnestedSolve } from './wasm-loader'
-export type { HardnestedInput } from './wasm-loader'
+export { isWasmAvailable, wasmRecover32, wasmMfkey32, wasmPrngSuccessor, wasmValidatePrng, wasmNonceDistance, wasmHardnestedSolve, getEngine, setEngine } from './wasm-loader'
+export type { HardnestedInput, CryptoEngine } from './wasm-loader'

@@ -11,11 +11,6 @@
 
 // ---- inline Crypto-1 core (self-contained, no import alias issues) ----
 
-function parity32(x: number): number {
-  x ^= x >>> 16; x ^= x >>> 8; x ^= x >>> 4; x &= 0xf
-  return (0x6996 >>> x) & 1
-}
-
 function parity8(x: number): number {
   x ^= x >>> 4; x &= 0xf
   return (0x6996 >>> x) & 1

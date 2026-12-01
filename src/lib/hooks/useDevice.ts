@@ -23,6 +23,9 @@ const DeviceContext = createContext<DeviceContextValue | null>(null)
 export function DeviceProvider({ children }: { children: ReactNode }) {
   const bleRef = useRef<BleConnection | null>(null)
   const deviceRef = useRef<NfcDevice | null>(null)
+  // device 同时留在 ref（给回调里用最新值）和 state（给渲染用）。
+  // 只读 ref.current 渲染会拿到可能过期的值，React 也会告警。
+  const [device, setDevice] = useState<NfcDevice | null>(null)
   const [connected, setConnected] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [tagInfo, setTagInfo] = useState<TagInfo | null>(null)
@@ -49,12 +52,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           setFirmwareVersion('')
           setDeviceName('')
           deviceRef.current = null
+          setDevice(null)
         }
       })
 
       await nfc.connect()
       bleRef.current = ble
       deviceRef.current = nfc
+      setDevice(nfc)
       setConnected(true)
       setFirmwareVersion(nfc.firmwareVersion)
       setDeviceName(nfc.deviceName || ble.deviceName)
@@ -83,6 +88,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     }
     bleRef.current = null
     deviceRef.current = null
+    setDevice(null)
     setConnected(false)
     setTagInfo(null)
     setFirmwareVersion('')
@@ -103,7 +109,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value: DeviceContextValue = {
-    device: deviceRef.current,
+    device,
     connected,
     connecting,
     connect,
