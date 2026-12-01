@@ -74,29 +74,34 @@ function b64ToBytes(b64: string): Uint8Array {
 async function loadRust(): Promise<RustModule> {
   if (!rustPromise) {
     rustPromise = (async () => {
-      let mod: RustModule
-
-      if (window.__RS_JS_B64) {
-        // 单文件版：源码是内联的 base64，转成 blob URL 再动态 import。
-        // 注意此时 import.meta.url 是 blob:，wasm-bindgen 无法用它拼相对路径，
-        // 所以下面必须把 wasm 字节显式传进 init()。
-        const src = new TextDecoder().decode(b64ToBytes(window.__RS_JS_B64))
-        const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))
-        mod = (await import(/* @vite-ignore */ url)) as RustModule
-      } else {
-        mod = (await import(/* @vite-ignore */ '/wasm-rs/mfcrypto.js')) as RustModule
+      // 目标 URL 只能在运行时确定：单文件版是 blob:，普通版是 public/ 下的文件。
+      // 不能把 '/wasm-rs/mfcrypto.js' 写成 import 的字面量 —— tsc 会把它当模块
+      // 去解析，而 public/ 不在 moduleResolution 范围里，直接报 TS2307。
+      const inline = window.__RS_JS_B64
+      let moduleUrl = '/wasm-rs/mfcrypto.js'
+      if (inline) {
+        const src = new TextDecoder().decode(b64ToBytes(inline))
+        moduleUrl = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))
       }
+
+      const mod = (await import(/* @vite-ignore */ moduleUrl)) as RustModule
+
+      // import 已经把模块源码读进内存，blob 可以立刻回收。
+      // 卸载失败时上面就抛出去了，走不到这里，泄漏一个 blob 也无所谓。
+      if (inline) URL.revokeObjectURL(moduleUrl)
 
       if (typeof mod.default === 'function') {
         const bytes = window.__WASM_RS_B64 ? b64ToBytes(window.__WASM_RS_B64) : undefined
         if (bytes) {
-          // wasm-bindgen 新版接受 { module_or_path }，老版接受位置参数
+          // wasm-bindgen 首选 { module_or_path }；传位置参数会走 deprecated 分支
+          // 打一条 console.warn。老版本只认位置参数，所以留个兜底。
           try {
-            await mod.default(bytes)
-          } catch {
             await mod.default({ module_or_path: bytes })
+          } catch {
+            await mod.default(bytes)
           }
         } else {
+          // 没内联时让它按 import.meta.url 自己找 mfcrypto_bg.wasm
           await mod.default()
         }
       }
