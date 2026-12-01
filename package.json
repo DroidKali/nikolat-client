@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:single": "tsc -b && vite build --config vite.config.singlefile.ts && node scripts/build-single.mjs",
-    "lint": "oxlint",
+    "lint": "oxlint src scripts",
     "preview": "vite preview"
   },
   "dependencies": {
