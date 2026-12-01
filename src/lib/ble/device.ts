@@ -95,16 +95,27 @@ export class NfcDevice {
       }
     } catch { /* no ATS */ }
 
+    // SAK-based sector count (reliable)
     let sectorCount = 16
-    try {
-      const sizeResp = await this.ble.sendCommand(cmdSizeCheck(), 1500)
-      if (sizeResp.status === STATUS.HF_TAG_OK && sizeResp.data) {
-        const maxBlock = sizeResp.data[0]
-        if (maxBlock > 0) {
-          sectorCount = maxBlock <= 64 ? Math.floor(maxBlock / 4) : 40
+    if ((scan.sak & 0x18) === 0x18) sectorCount = 40      // 4K: SAK bit 3+4
+    else if (scan.sak === 0x09) sectorCount = 5            // Mini
+    else if ((scan.sak & 0x08) !== 0) sectorCount = 16     // 1K
+
+    // SIZE_CHECK as fallback for non-standard cards
+    if (sectorCount === 16) {
+      try {
+        const sizeResp = await this.ble.sendCommand(cmdSizeCheck(), 1500)
+        if (sizeResp.status === STATUS.HF_TAG_OK && sizeResp.data) {
+          const maxBlock = sizeResp.data[0]
+          if (maxBlock > 0) {
+            const detected = maxBlock <= 64
+              ? Math.ceil((maxBlock + 1) / 4)
+              : 40
+            if (detected > sectorCount) sectorCount = detected
+          }
         }
-      }
-    } catch { /* default 16 */ }
+      } catch { /* keep SAK-based count */ }
+    }
 
     const tagType = this.detectTagType(scan.sak, sectorCount)
 

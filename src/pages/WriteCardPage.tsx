@@ -1,12 +1,13 @@
-import { useState, useCallback } from 'react'
-import { Upload, CheckCircle, AlertCircle, Radio } from 'lucide-react'
+import { useState, useCallback, useRef } from 'react'
+import { Upload, CheckCircle, AlertCircle, Radio, FileUp } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
 import { wallet } from '@/lib/wallet/store'
 import type { CardDump } from '@/lib/types'
+import { bytes2hex } from '@/lib/hex'
 
 type WriteChannel = 'normal' | 'gen1a' | 'gen2'
-type DataSource = 'wallet' | 'manual'
+type DataSource = 'wallet' | 'manual' | 'file'
 type WriteStatus = 'idle' | 'writing' | 'verifying' | 'done' | 'error'
 
 export function WriteCardPage() {
@@ -22,6 +23,9 @@ export function WriteCardPage() {
   const [lfMode, setLfMode] = useState(false)
   const [lfId, setLfId] = useState('')
   const [lfTarget, setLfTarget] = useState<'t5577' | '8265'>('t5577')
+  const [fileBlocks, setFileBlocks] = useState<string[]>([])
+  const [fileName, setFileName] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const loadDumps = useCallback(async () => {
     const all = await wallet.getAll()
@@ -30,15 +34,44 @@ export function WriteCardPage() {
 
   useState(() => { loadDumps() })
 
+  const handleFileImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setFileName(file.name)
+    const reader = new FileReader()
+    if (file.name.endsWith('.bin')) {
+      reader.onload = () => {
+        const buf = new Uint8Array(reader.result as ArrayBuffer)
+        const blocks: string[] = []
+        for (let i = 0; i < buf.length; i += 16) {
+          blocks.push(bytes2hex(buf.slice(i, i + 16)))
+        }
+        setFileBlocks(blocks)
+      }
+      reader.readAsArrayBuffer(file)
+    } else {
+      reader.onload = () => {
+        const text = reader.result as string
+        const blocks = text.split('\n').map(l => l.trim()).filter(l => /^[0-9a-fA-F]{32}$/.test(l))
+        setFileBlocks(blocks)
+      }
+      reader.readAsText(file)
+    }
+    e.target.value = ''
+  }, [])
+
   const getBlocks = useCallback((): string[] => {
     if (source === 'wallet' && selectedDump) {
       return selectedDump.data.flat()
+    }
+    if (source === 'file' && fileBlocks.length > 0) {
+      return fileBlocks
     }
     if (source === 'manual' && manualHex.trim()) {
       return manualHex.trim().split('\n').map(l => l.trim()).filter(l => /^[0-9a-fA-F]{32}$/.test(l))
     }
     return []
-  }, [source, selectedDump, manualHex])
+  }, [source, selectedDump, manualHex, fileBlocks])
 
   const handleWrite = useCallback(async () => {
     if (!device?.connected) return
@@ -187,11 +220,14 @@ export function WriteCardPage() {
           </div>
 
           {/* Data source */}
-          <div className="flex gap-2">
-            {([['wallet', '从卡包'], ['manual', '手动输入']] as const).map(([v, l]) => (
+          <div className="flex flex-wrap gap-2">
+            {([['wallet', '从卡包'], ['file', '导入文件'], ['manual', '手动输入']] as const).map(([v, l]) => (
               <button
                 key={v}
-                onClick={() => setSource(v as DataSource)}
+                onClick={() => {
+                  setSource(v as DataSource)
+                  if (v === 'file') fileRef.current?.click()
+                }}
                 className={`px-4 py-2 rounded-lg text-sm transition-colors border ${
                   source === v
                     ? 'bg-[var(--primary)]/10 text-[var(--primary)] border-[var(--primary)]/30'
@@ -201,6 +237,13 @@ export function WriteCardPage() {
                 {l}
               </button>
             ))}
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".bin,.eml,.mct,.txt"
+              className="hidden"
+              onChange={handleFileImport}
+            />
           </div>
 
           {source === 'wallet' && (
@@ -231,6 +274,29 @@ export function WriteCardPage() {
             </div>
           )}
 
+          {source === 'file' && (
+            <div className="space-y-3">
+              {fileBlocks.length > 0 ? (
+                <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <FileUp size={14} className="text-[var(--primary)]" />
+                      <span className="text-sm font-mono">{fileName}</span>
+                    </div>
+                    <span className="text-xs text-[var(--text-muted)]">{fileBlocks.length} blocks</span>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  className="w-full py-8 rounded-lg border-2 border-dashed border-[var(--border)] text-sm text-[var(--text-muted)] hover:border-[var(--primary)]/30 transition-colors"
+                >
+                  选择 BIN 或 EML 文件
+                </button>
+              )}
+            </div>
+          )}
+
           {source === 'manual' && (
             <textarea
               value={manualHex}
@@ -246,7 +312,7 @@ export function WriteCardPage() {
       <div className="flex items-center gap-4">
         <button
           onClick={() => { handleWrite() }}
-          disabled={!connected || status === 'writing' || status === 'verifying' || (!lfMode && !selectedDump && !manualHex.trim()) || (lfMode && lfId.length !== 10)}
+          disabled={!connected || status === 'writing' || status === 'verifying' || (!lfMode && getBlocks().length === 0 && !selectedDump) || (lfMode && lfId.length !== 10)}
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40"
         >
           <Upload size={16} />

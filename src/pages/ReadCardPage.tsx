@@ -5,6 +5,7 @@ import { useDevice } from '@/lib/hooks/useDevice'
 import { wallet } from '@/lib/wallet/store'
 import { DEFAULT_KEYS, TagType } from '@/lib/types'
 import type { KeyMap, CardDump } from '@/lib/types'
+import { hex2bytes } from '@/lib/hex'
 
 const tagTypeNames: Record<TagType, string> = {
   [TagType.UNKNOWN]: '未知',
@@ -23,6 +24,7 @@ export function ReadCardPage() {
   const [progress, setProgress] = useState(0)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [exportFormat, setExportFormat] = useState<'eml' | 'bin'>('eml')
 
   const handleRead = useCallback(async () => {
     if (!device?.connected || !tagInfo) return
@@ -79,13 +81,23 @@ export function ReadCardPage() {
 
   const handleExport = useCallback(() => {
     if (!data || !tagInfo) return
-    const flat = data.flat().join('\n')
-    const blob = new Blob([flat], { type: 'text/plain' })
+    let blob: Blob
+    let ext: string
+    if (exportFormat === 'bin') {
+      const blocks = data.flat()
+      const bytes = new Uint8Array(blocks.length * 16)
+      blocks.forEach((b, i) => bytes.set(hex2bytes(b), i * 16))
+      blob = new Blob([bytes], { type: 'application/octet-stream' })
+      ext = 'bin'
+    } else {
+      blob = new Blob([data.flat().join('\n')], { type: 'text/plain' })
+      ext = 'eml'
+    }
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `${tagInfo.uid}_dump.eml`
+    a.download = `${tagInfo.uid}_dump.${ext}`
     a.click()
-  }, [data, tagInfo])
+  }, [data, tagInfo, exportFormat])
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -144,6 +156,14 @@ export function ReadCardPage() {
 
             {data && (
               <>
+                <select
+                  value={exportFormat}
+                  onChange={(e) => setExportFormat(e.target.value as 'eml' | 'bin')}
+                  className="px-2 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-xs text-[var(--text)] outline-none"
+                >
+                  <option value="eml">EML</option>
+                  <option value="bin">BIN</option>
+                </select>
                 <button
                   onClick={handleExport}
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors text-sm text-[var(--text-dim)]"
