@@ -49,7 +49,17 @@ export function ReadCardPage() {
           continue
         }
         try {
-          sectorData[s] = await device.readSector(s, sk.keyA, sk.keyB)
+          const blocks = await device.readSector(s, sk.keyA, sk.keyB)
+          // Patch trailer: device returns Key A as zeros, fill in real keys
+          const trailerIdx = blocks.length - 1
+          if (blocks[trailerIdx]) {
+            let trailer = blocks[trailerIdx]
+            const accessBits = trailer.substring(12, 20) // bytes 6-9
+            const realKeyA = sk.keyA ?? '000000000000'
+            const realKeyB = sk.keyB ?? trailer.substring(20, 32)
+            blocks[trailerIdx] = realKeyA + accessBits + realKeyB
+          }
+          sectorData[s] = blocks
         } catch {
           sectorData[s] = []
         }

@@ -161,11 +161,17 @@ export class NfcDevice {
     const numBlocks = blocksInSector(sector)
     const blocks: string[] = []
     const baseBlock = sectorToBlock(sector)
-    const key = keyA ?? keyB
-    const kt = keyA ? 'A' as KeyType : 'B' as KeyType
-    if (!key) throw new Error(`No key for sector ${sector}`)
+    if (!keyA && !keyB) throw new Error(`No key for sector ${sector}`)
     for (let i = 0; i < numBlocks; i++) {
-      blocks.push(await this.readBlock(baseBlock + i, kt, key))
+      const block = baseBlock + i
+      let data: string | null = null
+      if (keyA) {
+        try { data = await this.readBlock(block, 'A', keyA) } catch { /* try B */ }
+      }
+      if (!data && keyB) {
+        data = await this.readBlock(block, 'B', keyB)
+      }
+      blocks.push(data ?? '00000000000000000000000000000000')
     }
     return blocks
   }
