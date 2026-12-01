@@ -18,7 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '24'
+  # Node 26 = Active LTS（2026-10-28 起）
+  # Node 24 已于 2026-10-20 转入 Maintenance LTS，只收安全修复
+  # Vite 8 要求 >=20.19 / >=22.12，26 满足
+  NODE_VERSION: '26'
 
 jobs:
   release:
