@@ -4,9 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:single": "tsc -b && vite build --config vite.config.singlefile.ts && node scripts/build-single.mjs",
+    "dev": "node scripts/check-wasm.mjs --warn && vite",
+    "build": "node scripts/check-wasm.mjs && tsc -b && vite build",
+    "build:single": "node scripts/check-wasm.mjs && tsc -b && vite build --config vite.config.singlefile.ts && node scripts/build-single.mjs",
+    "wasm:check": "node scripts/check-wasm.mjs",
+    "wasm:pull": "node scripts/wasm-pull.mjs",
     "lint": "oxlint src scripts",
     "preview": "vite preview"
   },

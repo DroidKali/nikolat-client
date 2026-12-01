@@ -54,12 +54,35 @@ public/bench.html            benchmark page — C vs Rust vs JS, works on phone
 
 ```
 npm install
+npm run wasm:pull     # 拉取 CI 编译好的 wasm（产物不入库，见下）
 npm run dev
 ```
 
 open `localhost:5173`. pair your NikolaT over Bluetooth. read, write, crack.
 
 needs Chrome / Edge (Web Bluetooth API). Firefox doesn't do BLE.
+
+### wasm 产物
+
+`public/wasm/`（C / Emscripten）和 `public/wasm-rs/`（Rust / wasm-bindgen）是构建
+产物，**不入库**。它们曾经入过库，结果本地 dev 一直加载着过期版本，还在静默降级
+—— 所以整目录忽略掉了。
+
+两种获取方式，任选其一：
+
+```
+npm run wasm:pull     # 从最近一次成功的 CI 里下载，和 Release 用同一份构建
+bash wasm/build.sh    # 本地编译，需要 emsdk 或 docker（C 版）
+```
+
+`npm run build` / `build:single` 会先跑 `scripts/check-wasm.mjs`：产物缺失、wasm
+magic 不对、或者 `crypto1.js` 不是 ES module（旧产物），都会直接失败，而不是
+打出一个没有 wasm 的包。`npm run dev` 只警告，不拦着。
+
+CI 的 build job 会在编译完成后跑 `scripts/selftest-crypto.mjs`：用
+`crypto1_keystream` 造样本、`nested_recover` 反推，断言原密钥出现在候选集合里。
+编译通过 ≠ 算得对，这一步就是那道闸。
+
 
 ## attacks
 

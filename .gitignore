@@ -17,8 +17,10 @@ dist-ssr
 wasm/build/
 wasm-rs/target/
 wasm-rs/pkg/
-public/wasm-rs/package.json
-public/wasm-rs/.gitignore
+# 产物不入库。本地开发先 `npm run wasm:pull`（拉 CI 产物）或 `bash wasm/build.sh`。
+# 入库过一次的旧产物让 dev 静默加载了错误版本，所以整目录忽略。
+public/wasm/
+public/wasm-rs/
 
 # Benchmark scratch files
 scripts/bench-c.cjs
