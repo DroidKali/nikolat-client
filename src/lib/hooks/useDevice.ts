@@ -121,6 +121,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     error,
   }
 
+  // value 里只有 state 和 useCallback；deviceRef 只在 connect/disconnect/scanTag
+  // 内部被访问，而这些函数只会从事件处理器里调用，不会在 render 期间读 ref。
+  // oxlint 把「闭包捕获了 ref」当成「render 期读 ref」，这条是误报。
+  // oxlint-disable-next-line react/refs
   return createElement(DeviceContext.Provider, { value }, children)
 }
 

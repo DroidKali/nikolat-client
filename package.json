@@ -1,7 +1,7 @@
 {
   "name": "nikola-re",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.2.3",
   "type": "module",
   "scripts": {
     "dev": "node scripts/check-wasm.mjs --warn && vite",

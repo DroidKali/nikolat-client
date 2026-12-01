@@ -40,7 +40,26 @@ export function WalletPage() {
     }
   }, [])
 
-  useEffect(() => { loadDumps() }, [loadDumps])
+  // 首屏单独写一遍，不复用 loadDumps：它的第一句就是 setLoading(true)，在 effect 里
+  // 同步调用会被判成级联渲染（而 loading 初值本来就是 true，那一下是多余的）。
+  // 顺带加 alive 判断，避免卸载后 setState。
+  useEffect(() => {
+    let alive = true
+    wallet
+      .getAll()
+      .then((all) => {
+        if (alive) setDumps(all)
+      })
+      .catch(() => {
+        // db error
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const filtered = dumps.filter(d =>
     d.name.toLowerCase().includes(search.toLowerCase()) ||
