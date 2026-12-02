@@ -62,6 +62,15 @@ interface InjectedGlobals {
 
 const injected = globalThis as unknown as InjectedGlobals
 
+/**
+ * Vite 的 base 前缀（'/' 或 '/nikolat-client/'）。
+ *
+ * GitHub Pages 这类子路径部署下，写成 '/wasm/crypto1.js' 会指向站点根目录，
+ * 直接 404。Vite 在构建时把 import.meta.env.BASE_URL 替换成字面量，
+ * worker 里也同样可用。
+ */
+const BASE_URL = import.meta.env.BASE_URL
+
 let modulePromise: Promise<CryptoWasmModule> | null = null
 let rustPromise: Promise<RustModule> | null = null
 
@@ -127,7 +136,7 @@ function blobUrlFrom(b64: string): string {
 
 async function loadC(): Promise<CryptoWasmModule> {
   const inline = injected.__C_JS_B64
-  const moduleUrl = inline ? blobUrlFrom(inline) : '/wasm/crypto1.js'
+  const moduleUrl = inline ? blobUrlFrom(inline) : `${BASE_URL}wasm/crypto1.js`
 
   // EXPORT_ES6=1 构建：default 就是 MODULARIZE 的工厂函数
   const mod = await importRuntime<{
@@ -138,7 +147,7 @@ async function loadC(): Promise<CryptoWasmModule> {
   if (inline) URL.revokeObjectURL(moduleUrl)
 
   const opts: Record<string, unknown> = {
-    locateFile: (path: string) => `/wasm/${path}`,
+    locateFile: (path: string) => `${BASE_URL}wasm/${path}`,
   }
   // 单文件版没有 /wasm/ 目录，把 wasm 字节直接给它
   const wasmB64 = injected.__WASM_C_B64
@@ -164,7 +173,7 @@ async function loadRust(): Promise<RustModule> {
   if (!rustPromise) {
     rustPromise = (async () => {
       const inline = injected.__RS_JS_B64
-      const moduleUrl = inline ? blobUrlFrom(inline) : '/wasm-rs/mfcrypto.js'
+      const moduleUrl = inline ? blobUrlFrom(inline) : `${BASE_URL}wasm-rs/mfcrypto.js`
 
       const mod = await importRuntime<RustModule>(moduleUrl)
       if (inline) URL.revokeObjectURL(moduleUrl)

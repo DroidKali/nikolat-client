@@ -1,0 +1,94 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时刻只跑一个部署，后到的取消先到的
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '26'
+
+jobs:
+  deploy:
+    name: build & deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # wasm 产物不入库（见 .gitignore），这里和 release 一样自己编译
+      - name: 编译 C 版 WASM
+        run: |
+          docker run --rm \
+            -v "$PWD":/src -w /src \
+            emscripten/emsdk:latest \
+            bash wasm/build.sh
+
+      - name: 编译 Rust 版 WASM
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+          cd wasm-rs
+          wasm-pack build --target web --release --out-dir ../public/wasm-rs
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # base_path 形如 "/nikolat-client"（仓库页）或 ""（用户/组织页）。
+      # Vite 的 base 必须以 / 结尾，所以拼一个尾斜杠。
+      - uses: actions/configure-pages@v6
+        id: pages
+
+      - name: 构建
+        env:
+          VITE_BASE: ${{ steps.pages.outputs.base_path }}/
+        run: |
+          echo "base: '$VITE_BASE'"
+          npm run build
+
+      - name: 密码学自检
+        run: node scripts/selftest-crypto.mjs
+
+      - name: 确认产物
+        run: |
+          set -e
+          test -f dist/index.html
+          test -f dist/wasm/crypto1.wasm
+          test -f dist/wasm-rs/mfcrypto_bg.wasm
+          # 子路径部署时 index.html 里的引用必须带上 base 前缀，否则线上白屏
+          echo "--- index.html 里的资源引用 ---"
+          grep -o '\(src\|href\)="[^"]*"' dist/index.html | head -6
+          BASE="${{ steps.pages.outputs.base_path }}"
+          if [ -n "$BASE" ]; then
+            grep -q "$BASE/assets/" dist/index.html || {
+              echo "index.html 里没有 $BASE/assets/ —— base 没生效"
+              exit 1
+            }
+          fi
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+      - name: 部署
+        id: deployment
+        uses: actions/deploy-pages@v5

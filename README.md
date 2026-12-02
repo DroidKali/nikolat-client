@@ -50,6 +50,18 @@ wasm-rs/                     Rust → WASM (wasm-bindgen, clean-room)
 public/bench.html            benchmark page — C vs Rust vs JS, works on phone
 ```
 
+## 在线版
+
+https://droidkali.github.io/nikolat-client/
+
+每次 push main 自动构建并部署（`.github/workflows/pages.yml`）。base 路径取
+`actions/configure-pages` 的 `base_path`，所以仓库改名、或者换到用户主页
+（`xxx.github.io`，此时 base 是 `/`）都不用改代码。
+
+代价是 `src/` 里**不能出现写死的 `/wasm/...` 绝对路径** —— 子路径部署下那会指向
+站点根目录，直接 404。加载 wasm 一律走 `import.meta.env.BASE_URL`（见
+`src/lib/crypto/wasm-loader.ts`）。
+
 ## run
 
 ```
