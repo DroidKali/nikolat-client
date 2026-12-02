@@ -3,9 +3,9 @@ import { Upload, CheckCircle, AlertCircle, Radio, FileUp } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
 import { wallet } from '@/lib/wallet/store'
-import type { CardDump, KeyType } from '@/lib/types'
+import type { CardDump, KeyMap, KeyType } from '@/lib/types'
 import { bytes2hex } from '@/lib/hex'
-import { sectorToBlock, blocksInSector } from '@/lib/protocol/mifare'
+import { sectorToBlock, blocksInSector, blockToSector } from '@/lib/protocol/mifare'
 
 type WriteChannel = 'normal' | 'gen1a' | 'gen2'
 type DataSource = 'wallet' | 'manual' | 'file'
@@ -14,8 +14,9 @@ type WriteStatus = 'idle' | 'writing' | 'verifying' | 'done' | 'error'
 /** 普通通道的一次写块操作 */
 interface WriteOp {
   block: number
-  keyType: KeyType
-  key: string
+  /** 该扇区的两把钥匙，写的时候 KeyA 优先、失败自动换 KeyB */
+  keyA: string | null
+  keyB: string | null
   data: string
 }
 
@@ -110,6 +111,52 @@ export function WriteCardPage() {
   }, [source, selectedDump, manualHex, fileBlocks])
 
   /**
+   * 把「一维块列表」还原成按扇区分组的结构。
+   *
+   * 导入的 .bin / .eml / .mct 和手动粘贴都是一行一个块，没有扇区概念。
+   * 但普通通道必须知道每块属于哪个扇区、用哪个密钥 —— 密钥就在该扇区的
+   * trailer 里（第 6~11 字节 KeyA，16~21 字节 KeyB）。
+   *
+   * 之前普通通道干脆不接受这些来源，直接报「需要密钥」，等于把「文件里本来就
+   * 带着密钥」这条路堵死了。
+   */
+  function blocksToDump(blocks: string[]): { data: string[][]; keys: KeyMap; sectorCount: number } | null {
+    if (blocks.length === 0) return null
+    // 与 wallet/store 的 importBin 一致：≤64 块按 1K 卡算，否则按 4K 的 40 个扇区
+    const sectorCount = blocks.length <= 64 ? Math.floor(blocks.length / 4) : 40
+
+    const data: string[][] = []
+    const keys: KeyMap = {}
+    let idx = 0
+
+    for (let s = 0; s < sectorCount; s++) {
+      const n = blocksInSector(s)
+      const slice = blocks.slice(idx, idx + n)
+      idx += n
+      data[s] = slice
+      if (slice.length === n) {
+        const trailer = slice[n - 1]
+        keys[s] = {
+          keyA: trailer.substring(0, 12),
+          keyB: trailer.substring(20, 32),
+        }
+      }
+    }
+    return { data, keys, sectorCount }
+  }
+
+  /** 真正要被写入的那份数据：卡包直接给，文件/手动现场还原 */
+  const activeDump = useMemo(() => {
+    if (source === 'wallet') return selectedDump
+    return blocksToDump(getBlocks())
+  }, [source, selectedDump, getBlocks])
+
+  /** 全 0 密钥说明这份 dump 里没带密钥信息（常见于只读了数据块的转储） */
+  const hasUsableKey = useCallback((k: string | null): k is string => {
+    return !!k && k !== '000000000000'
+  }, [])
+
+  /**
    * 普通通道的写入计划。
    *
    * 块号用 sectorToBlock(s) + b 绝对计算，不靠累加 —— 原来那版是 `blockIdx++`
@@ -119,16 +166,14 @@ export function WriteCardPage() {
    * trailer（扇区最后一块）一律跳过：里面是 KeyA/KeyB 和访问位，写错一次卡就废。
    */
   const buildPlan = useCallback((): WriteOp[] => {
-    const dump = selectedDump
+    const dump = activeDump
     if (!dump?.keys) return []
 
     const ops: WriteOp[] = []
     for (let s = 0; s < dump.sectorCount; s++) {
       const sk = dump.keys[s]
       if (!sk) continue
-      const keyType: KeyType = sk.keyA ? 'A' : 'B'
-      const key = sk.keyA ?? sk.keyB
-      if (!key) continue
+      if (!hasUsableKey(sk.keyA) && !hasUsableKey(sk.keyB)) continue
 
       const base = sectorToBlock(s)
       const trailerIdx = blocksInSector(s) - 1
@@ -137,13 +182,24 @@ export function WriteCardPage() {
       for (let b = 0; b < blocks.length; b++) {
         if (b === trailerIdx) continue
         if (!blocks[b]) continue
-        ops.push({ block: base + b, keyType, key, data: blocks[b] })
+        ops.push({
+          block: base + b,
+          keyA: hasUsableKey(sk.keyA) ? sk.keyA : null,
+          keyB: hasUsableKey(sk.keyB) ? sk.keyB : null,
+          data: blocks[b],
+        })
       }
     }
     return ops
-  }, [selectedDump])
+  }, [activeDump, hasUsableKey])
 
   const plan = useMemo(() => buildPlan(), [buildPlan])
+
+  /** 有密钥、真的会写的扇区数 —— 用来提示有多少扇区被跳过 */
+  const coveredSectors = useMemo(
+    () => new Set(plan.map((op) => blockToSector(op.block))).size,
+    [plan],
+  )
 
   /**
    * Gen1A / Gen2 的整卡写入列表（含 trailer）。
@@ -225,18 +281,44 @@ export function WriteCardPage() {
         return
       }
 
-      // 普通通道：必须有这一扇区的密钥，所以只能基于卡包里读出来的 dump。
-      // 选「导入文件 / 手动输入」时没有密钥，写不了。
-      if (source !== 'wallet') {
-        throw new Error('普通写入需要扇区密钥：请从「卡包」选一张已读出的卡；导入文件或手动输入请用 Gen1A / Gen2 通道')
-      }
+      // 普通通道：用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块。
+      // 卡包的 keys 来自读取过程，导入文件/手动粘贴的 keys 从 trailer 里解析，
+      // 两条路都走这里。
       if (plan.length === 0) {
-        throw new Error('没有可写的数据：检查这张卡是否读到了扇区密钥')
+        const sectors = activeDump?.sectorCount ?? 0
+        throw new Error(
+          sectors === 0
+            ? '没有数据：先从卡包选一张卡，或导入 / 粘贴一份转储'
+            : '这份转储里没有可用密钥：每个扇区 trailer 的 KeyA / KeyB 都是空或全 0。'
+              + '换一份完整读出的转储，或改用 Gen1A / Gen2 通道（不需要密钥）',
+        )
       }
 
+      // 逐块写：KeyA 优先，失败自动换 KeyB。很多卡 KeyA 被设成不可读、
+      // 或者访问位只允许 KeyB 写，只用一把钥匙会不明不白地失败。
+      const used: { keyType: KeyType; key: string }[] = []
       for (let i = 0; i < plan.length; i++) {
         const op = plan[i]
-        await device.writeBlock(op.block, op.keyType, op.key, op.data)
+        const candidates: { keyType: KeyType; key: string }[] = []
+        if (op.keyA) candidates.push({ keyType: 'A', key: op.keyA })
+        if (op.keyB) candidates.push({ keyType: 'B', key: op.keyB })
+
+        let ok = false
+        let lastErr: unknown
+        for (const c of candidates) {
+          try {
+            await device.writeBlock(op.block, c.keyType, c.key, op.data)
+            used.push(c)
+            ok = true
+            break
+          } catch (e) {
+            lastErr = e
+          }
+        }
+        if (!ok) {
+          const why = lastErr instanceof Error ? `：${lastErr.message}` : ''
+          throw new Error(`block ${op.block} 写入失败（KeyA / KeyB 都试过了）${why}`)
+        }
         setProgress(Math.round(((i + 1) / plan.length) * 90))
       }
 
@@ -248,7 +330,7 @@ export function WriteCardPage() {
       for (let i = 0; i < plan.length; i++) {
         const op = plan[i]
         try {
-          const back = await device.readBlock(op.block, op.keyType, op.key)
+          const back = await device.readBlock(op.block, used[i].keyType, used[i].key)
           if (back.toLowerCase() !== op.data.toLowerCase()) bad++
         } catch {
           bad++
@@ -264,7 +346,7 @@ export function WriteCardPage() {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, plan, rawOps, source, selectedDump])
+  }, [device, channel, lfMode, lfId, lfTarget, plan, rawOps, source, selectedDump, activeDump])
 
   // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
   // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，
@@ -360,9 +442,16 @@ export function WriteCardPage() {
 
           {channel === 'normal' && (
             <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-              普通通道只写数据块，跳过每个扇区最后一块（trailer，里面是 Key 和访问位，
-              写错一次卡就废）。当前可写 <b>{plan.length}</b> 块，写完会逐块读回校验。
-              要整卡克隆（含密钥）请用 Gen1A / Gen2。
+              普通通道用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块，trailer 本身不写
+              （写错一次卡就废）。当前覆盖 <b>{coveredSectors}</b> 个扇区、<b>{plan.length}</b> 块，
+              写完会逐块读回校验。
+              {activeDump && coveredSectors < activeDump.sectorCount && (
+                <span className="text-[var(--warning)]">
+                  {' '}另有 {activeDump.sectorCount - coveredSectors} 个扇区没有可用密钥，会被跳过。
+                </span>
+              )}
+              <br />
+              密钥来源：卡包用读取时的密钥，导入文件 / 手动粘贴从 trailer 解析。要整卡克隆（含密钥）请用 Gen1A / Gen2。
             </p>
           )}
 
