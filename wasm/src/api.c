@@ -17,16 +17,27 @@
 
 // ============================================================
 // mfkey32: Darkside attack key recovery
-// Given uid, nt, nr0, ar0, nr1, ar1 from two auth attempts
+//
+// 两次认证的 nt 不一定相同 —— 真实采集里 reader 每次生成的 challenge 都可能
+// 变，所以这里跟 equipter/mfkey32v2 和 PM3 一致，接受 nt0 和 nt1 两个参数。
+// 之前只收一个 nt 并在验证阶段复用它，遇到 nt 不同的样本会直接返回 -1。
+//
+// 参考向量（mfkey32v2 Docs/Generic.md）：
+//   uid=2a234f80 nt0=240bd022 nr0=ad2e1687 ar0=57e6f7e4
+//                nt1=18a4bd3e nr1=accc1a23 ar1=6f10e401
+//   → a0a1a2a3a4a5
+// 注意 nt0 != nt1，正是这条用例暴露了上面的问题。
 // ============================================================
 EMSCRIPTEN_KEEPALIVE
-int64_t mfkey32(uint32_t uid, uint32_t nt, uint32_t nr0, uint32_t ar0, uint32_t nr1, uint32_t ar1) {
+int64_t mfkey32(uint32_t uid, uint32_t nt0, uint32_t nr0, uint32_t ar0,
+                uint32_t nt1, uint32_t nr1, uint32_t ar1) {
     struct Crypto1State *s;
     uint64_t key = -1;
-    uint32_t p64 = prng_successor(nt, 64);
+
+    uint32_t p64 = prng_successor(nt0, 64);    // nt0 之后第 2 个 nonce
+    uint32_t p64b = prng_successor(nt1, 64);   // nt1 之后第 2 个 nonce
 
     uint32_t ks2_0 = ar0 ^ p64;
-    uint32_t ks2_1 = ar1 ^ p64;
 
     s = lfsr_recovery32(ks2_0, 0);
     if (!s) return -1;
@@ -35,17 +46,17 @@ int64_t mfkey32(uint32_t uid, uint32_t nt, uint32_t nr0, uint32_t ar0, uint32_t 
         struct Crypto1State tmp = *p;
         lfsr_rollback_word(&tmp, 0, 0);
         lfsr_rollback_word(&tmp, nr0, 1);
-        lfsr_rollback_word(&tmp, uid ^ nt, 0);
+        lfsr_rollback_word(&tmp, uid ^ nt0, 0);
 
         uint64_t candidate;
         crypto1_get_lfsr(&tmp, &candidate);
 
-        // verify with second auth attempt
+        // 用第二次认证交叉验证：注意 nt1 / nr1 / p64b 都来自第二组
         struct Crypto1State verify;
         crypto1_init(&verify, candidate);
-        crypto1_word(&verify, uid ^ nt, 0);
+        crypto1_word(&verify, uid ^ nt1, 0);
         crypto1_word(&verify, nr1, 1);
-        uint32_t test_ar = crypto1_word(&verify, 0, 0) ^ p64;
+        uint32_t test_ar = crypto1_word(&verify, 0, 0) ^ p64b;
 
         if (test_ar == ar1) {
             key = candidate;

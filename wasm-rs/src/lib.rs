@@ -258,8 +258,9 @@ pub fn bench_verify(
 
 /// mfkey32: recover key from two auth sessions
 #[wasm_bindgen]
-pub fn mfkey32(uid: u32, nt: u32, nr0: u32, ar0: u32, nr1: u32, ar1: u32) -> i64 {
-    let p64 = prng_successor(nt, 64);
+pub fn mfkey32(uid: u32, nt0: u32, nr0: u32, ar0: u32, nt1: u32, nr1: u32, ar1: u32) -> i64 {
+    let p64 = prng_successor(nt0, 64);
+    let p64b = prng_successor(nt1, 64);
     let ks2 = ar0 ^ p64;
 
     // Try all odd states matching first filter bit
@@ -288,14 +289,14 @@ pub fn mfkey32(uid: u32, nt: u32, nr0: u32, ar0: u32, nr1: u32, ar1: u32) -> i64
         let mut tmp = s;
         tmp.rollback_word(0, false);
         tmp.rollback_word(nr0, true);
-        tmp.rollback_word(uid ^ nt, false);
+        tmp.rollback_word(uid ^ nt0, false);
         let candidate = tmp.to_key();
 
         // Verify with second auth
         let mut verify = Crypto1::from_key(candidate);
-        verify.word(uid ^ nt, false);
+        verify.word(uid ^ nt1, false);
         verify.word(nr1, true);
-        let test_ar = verify.word(0, false) ^ p64;
+        let test_ar = verify.word(0, false) ^ p64b;
         if test_ar == ar1 {
             return candidate as i64;
         }

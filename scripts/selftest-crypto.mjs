@@ -111,18 +111,36 @@ for (const c of cases) {
   )
 }
 
-// mfkey32 的冒烟测试：同一 nt 的两组 (nr, ar) 应还原出同一个密钥
+// mfkey32（darkside）：用 equipter/mfkey32v2 的官方测试向量
+// 来源 Docs/Generic.md，输出明确给出 a0a1a2a3a4a5。
+// 注意这组数据的 nt0 != nt1 —— 正是它暴露了「只接受同一个 nt」那个缺陷。
 {
-  const uid = 0x12345678
-  const nt = 0x11223344
-  // 用 crypto1_keystream 无法造 (nr, ar)，这里只确认函数可调用且参数不炸
-  const r = mod._mfkey32(uid, nt, 0, 0, 0, 0)
-  if (typeof r !== 'bigint') throw new Error('mfkey32 返回值不是 BigInt，i64 会被截断')
-  console.log(`✓ mfkey32 可调用，返回类型 BigInt（结果 ${r}，输入的 nr/ar 全是 0 时没命中属正常）`)
+  const uid = 0x2a234f80
+  const nt0 = 0x240bd022
+  const nr0 = 0xad2e1687
+  const ar0 = 0x57e6f7e4
+  const nt1 = 0x18a4bd3e
+  const nr1 = 0xaccc1a23
+  const ar1 = 0x6f10e401
+  const expect = 0xa0a1a2a3a4a5n
+
+  const t0 = performance.now()
+  const got = mod._mfkey32(uid, nt0, nr0, ar0, nt1, nr1, ar1)
+  const ms = performance.now() - t0
+
+  if (typeof got !== 'bigint') throw new Error('mfkey32 返回值不是 BigInt，i64 会被截断')
+
+  const hit = got === expect
+  if (!hit) failed++
+  const shown = got === -1n ? '未找到' : hex(got)
+  console.log(
+    `${hit ? '✓' : '✗'} mfkey32 uid=${hex(uid)} nt0=${nt0.toString(16)} nt1=${nt1.toString(16)} ` +
+    `→ ${shown} 期望 ${hex(expect)} ${ms.toFixed(0)}ms  [mfkey32v2 官方向量]`,
+  )
 }
 
 if (failed) {
-  console.error(`\n${failed}/${cases.length} 个用例没命中 —— nested_recover 实现有问题`)
+  console.error(`\n${failed} 项未通过 —— 实现有问题，别发布`)
   process.exit(1)
 }
-console.log(`\n${cases.length}/${cases.length} 全部命中`)
+console.log(`\n${cases.length}/${cases.length} nested 用例 + mfkey32 官方向量 全部命中`)

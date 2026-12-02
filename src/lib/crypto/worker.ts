@@ -20,22 +20,21 @@ function toHex(key: bigint): string {
  * Darkside 走 wasm。
  * 返回 null = wasm 不可用（该回落）；返回数组 = wasm 的确定结论（可能是空）。
  *
- * mfkey32 要求两次认证的 nt 相同 —— 这正是 darkside 的前提（卡片 nt 固定）。
- * 如果采集到的两组 nt 不一样，说明数据本身不满足前提，交给 JS 那条路去试。
+ * 用前两组 nonce：第一组反推候选，第二组交叉验证。两组的 nt 可以不同 ——
+ * 真实采集里 reader 每次的 challenge 都会变，硬要求 nt 相同会把正常数据挡在外面
+ * （equipter/mfkey32v2 的官方测试向量本身就是 nt0 != nt1）。
  */
 async function darksideViaWasm(data: DarksideData): Promise<string[] | null> {
   const { uid, cores } = data
   if (cores.length < 2) return null
 
-  const nt = cores[0].ntp >>> 0
-  const sameNt = cores.filter((c) => (c.ntp >>> 0) === nt)
-  if (sameNt.length < 2) return null
+  const [a, b] = cores
 
   try {
     const key = await wasmMfkey32(
-      uid, nt,
-      sameNt[0].nr, sameNt[0].ar,
-      sameNt[1].nr, sameNt[1].ar,
+      uid,
+      a.ntp, a.nr, a.ar,
+      b.ntp, b.nr, b.ar,
     )
     // -1 是「搜完了，没有」。crapto1 的搜索是完备的，这个结论可信，
     // 不能再用一个不完整的 JS 实现去「补」出个结果来。

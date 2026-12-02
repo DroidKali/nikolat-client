@@ -13,7 +13,10 @@
 interface CryptoWasmModule {
   _malloc: (size: number) => number
   _free: (ptr: number) => void
-  _mfkey32: (uid: number, nt: number, nr0: number, ar0: number, nr1: number, ar1: number) => bigint
+  _mfkey32: (
+    uid: number, nt0: number, nr0: number, ar0: number,
+    nt1: number, nr1: number, ar1: number,
+  ) => bigint
   _recover32: (uid: number, nt: number, nr: number, ar: number) => number
   _get_recovered_key_hi: (idx: number) => number
   _get_recovered_key_lo: (idx: number) => number
@@ -35,7 +38,10 @@ interface CryptoWasmModule {
 
 interface RustModule {
   default?: (input?: unknown) => Promise<unknown>
-  mfkey32: (uid: number, nt: number, nr0: number, ar0: number, nr1: number, ar1: number) => bigint
+  mfkey32: (
+    uid: number, nt0: number, nr0: number, ar0: number,
+    nt1: number, nr1: number, ar1: number,
+  ) => bigint
   prng_succ: (x: number, n: number) => number
 }
 
@@ -214,24 +220,27 @@ function toKeyHex(key: bigint): string {
 // ---------------------------------------------------------------- 对外 API
 
 /**
- * Darkside：两次认证（同一 nt，不同 nr/ar）→ 唯一密钥。
- * 返回 -1n 表示没找到。
+ * Darkside：两次认证 → 唯一密钥。返回 -1n 表示没找到。
+ *
+ * 两次的 nt 可以不同（真实采集就是这样，reader 每次生成的 challenge 会变）。
+ * 第一组用来反推候选，第二组用来交叉验证。
  */
 export async function wasmMfkey32(
-  uid: number, nt: number,
-  nr0: number, ar0: number,
-  nr1: number, ar1: number,
+  uid: number,
+  nt0: number, nr0: number, ar0: number,
+  nt1: number, nr1: number, ar1: number,
 ): Promise<bigint> {
+  const args = [uid >>> 0, nt0 >>> 0, nr0 >>> 0, ar0 >>> 0, nt1 >>> 0, nr1 >>> 0, ar1 >>> 0] as const
   return withEngine(
     async () => {
       const mod = await getModule()
-      const result = mod._mfkey32(uid >>> 0, nt >>> 0, nr0 >>> 0, ar0 >>> 0, nr1 >>> 0, ar1 >>> 0)
+      const result = mod._mfkey32(...args)
       return result === -1n ? -1n : result & 0xFFFFFFFFFFFFn
     },
     async () => {
       const mod = await loadRust()
       // wasm-bindgen 把 i64 映射成 BigInt，失败约定同样是 -1
-      const result = mod.mfkey32(uid >>> 0, nt >>> 0, nr0 >>> 0, ar0 >>> 0, nr1 >>> 0, ar1 >>> 0)
+      const result = mod.mfkey32(...args)
       return result === -1n ? -1n : result & 0xFFFFFFFFFFFFn
     },
   )
