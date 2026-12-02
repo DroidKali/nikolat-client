@@ -68,7 +68,9 @@ for (const fn of ['_crypto1_keystream', '_nested_recover', '_nested_key_hi', '_n
   }
 }
 
+// 48 位密钥用 12 位 hex；uid / nt 是 32 位，用 8 位
 const hex = (k) => BigInt(k).toString(16).padStart(12, '0')
+const hex32 = (v) => (v >>> 0).toString(16).padStart(8, '0')
 
 const cases = [
   { uid: 0xa13e4902, key: 0xffffffffffffn, nt: 0x5a5a5a5a, note: '全 F · 最常见默认密钥' },
@@ -89,7 +91,7 @@ for (const c of cases) {
 
   if (count <= 0) {
     failed++
-    console.log(`✗ uid=${hex(c.uid)} nt=${c.nt.toString(16).padStart(8, '0')} 候选为空  [${c.note}]`)
+    console.log(`✗ uid=${hex32(c.uid)} nt=${hex32(c.nt)} 候选为空  [${c.note}]`)
     continue
   }
 
@@ -106,7 +108,7 @@ for (const c of cases) {
 
   if (!hit) failed++
   console.log(
-    `${hit ? '✓' : '✗'} uid=${hex(c.uid)} nt=${c.nt.toString(16).padStart(8, '0')} ` +
+    `${hit ? '✓' : '✗'} uid=${hex32(c.uid)} nt=${hex32(c.nt)} ` +
     `key=${hex(c.key)} 候选=${String(count).padStart(6)} ${ms.toFixed(0)}ms  [${c.note}]`,
   )
 }
@@ -134,7 +136,7 @@ for (const c of cases) {
   if (!hit) failed++
   const shown = got === -1n ? '未找到' : hex(got)
   console.log(
-    `${hit ? '✓' : '✗'} mfkey32 uid=${hex(uid)} nt0=${nt0.toString(16)} nt1=${nt1.toString(16)} ` +
+    `${hit ? '✓' : '✗'} mfkey32 uid=${hex32(uid)} nt0=${hex32(nt0)} nt1=${hex32(nt1)} ` +
     `→ ${shown} 期望 ${hex(expect)} ${ms.toFixed(0)}ms  [mfkey32v2 官方向量]`,
   )
 }
