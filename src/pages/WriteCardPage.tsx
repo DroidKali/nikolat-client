@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { Upload, CheckCircle, AlertCircle, Radio, FileUp } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
+import type { NfcDevice } from '@/lib/ble/device'
 import { wallet } from '@/lib/wallet/store'
 import type { CardDump, KeyMap, KeyType } from '@/lib/types'
 import { bytes2hex } from '@/lib/hex'
@@ -35,6 +36,8 @@ export function WriteCardPage() {
   const [lfTarget, setLfTarget] = useState<'t5577' | '8265'>('t5577')
   const [fileBlocks, setFileBlocks] = useState<string[]>([])
   const [fileName, setFileName] = useState('')
+  /** 普通通道是否顺带写 trailer（密钥 + 访问位）。默认关，写错会锁卡。 */
+  const [writeTrailer, setWriteTrailer] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // 之前这里是 `useState(() => { loadDumps() })` —— useState 的初始化函数是给
@@ -157,19 +160,21 @@ export function WriteCardPage() {
   }, [])
 
   /**
-   * 普通通道的写入计划。
+   * 普通通道的写入计划，拆成「数据块」和「trailer」两批。
    *
    * 块号用 sectorToBlock(s) + b 绝对计算，不靠累加 —— 原来那版是 `blockIdx++`
    * 一路加下去，而且 trailer 在内层 `blockIdx++` 之后外层又 `blockIdx++` 一次，
    * 每个扇区多跳一块，从第二个扇区起全部写到错误位置。
    *
-   * trailer（扇区最后一块）一律跳过：里面是 KeyA/KeyB 和访问位，写错一次卡就废。
+   * trailer 单独放一批、最后统一写：它里面是 KeyA/KeyB 和访问位，写完这个扇区的
+   * 密钥就变了，所以必须等该扇区的数据块都落盘之后再动它。
    */
-  const buildPlan = useCallback((): WriteOp[] => {
+  const buildPlan = useCallback((): { blocks: WriteOp[]; trailers: WriteOp[] } => {
     const dump = activeDump
-    if (!dump?.keys) return []
+    const blocks: WriteOp[] = []
+    const trailers: WriteOp[] = []
+    if (!dump?.keys) return { blocks, trailers }
 
-    const ops: WriteOp[] = []
     for (let s = 0; s < dump.sectorCount; s++) {
       const sk = dump.keys[s]
       if (!sk) continue
@@ -177,29 +182,60 @@ export function WriteCardPage() {
 
       const base = sectorToBlock(s)
       const trailerIdx = blocksInSector(s) - 1
-      const blocks = dump.data[s] ?? []
+      const sectorBlocks = dump.data[s] ?? []
 
-      for (let b = 0; b < blocks.length; b++) {
-        if (b === trailerIdx) continue
-        if (!blocks[b]) continue
-        ops.push({
+      for (let b = 0; b < sectorBlocks.length; b++) {
+        // 0 扇区第 0 块是厂商块（UID / BCC / SAK / ATQA）。普通 M1 卡这一块
+        // 根本不可写，硬写会让整个流程在第一步就失败。改 UID 是 Gen2 / GDM 的事。
+        if (s === 0 && b === 0) continue
+        if (!sectorBlocks[b]) continue
+        const op: WriteOp = {
           block: base + b,
           keyA: hasUsableKey(sk.keyA) ? sk.keyA : null,
           keyB: hasUsableKey(sk.keyB) ? sk.keyB : null,
-          data: blocks[b],
-        })
+          data: sectorBlocks[b],
+        }
+        if (b === trailerIdx) trailers.push(op)
+        else blocks.push(op)
       }
     }
-    return ops
+    return { blocks, trailers }
   }, [activeDump, hasUsableKey])
 
-  const plan = useMemo(() => buildPlan(), [buildPlan])
+  const { blocks: writePlan, trailers: trailerPlan } = useMemo(() => buildPlan(), [buildPlan])
 
   /** 有密钥、真的会写的扇区数 —— 用来提示有多少扇区被跳过 */
   const coveredSectors = useMemo(
-    () => new Set(plan.map((op) => blockToSector(op.block))).size,
-    [plan],
+    () => new Set(writePlan.map((op) => blockToSector(op.block))).size,
+    [writePlan],
   )
+
+  const totalWrites = writePlan.length + (writeTrailer ? trailerPlan.length : 0)
+
+  /**
+   * 写一个块：KeyA 优先，失败自动换 KeyB。
+   * 很多卡 KeyA 被设成不可读、或访问位只允许 KeyB 写，只用一把钥匙会不明不白地失败。
+   */
+  async function writeOne(
+    dev: NfcDevice,
+    op: WriteOp,
+  ): Promise<{ keyType: KeyType; key: string }> {
+    const candidates: { keyType: KeyType; key: string }[] = []
+    if (op.keyA) candidates.push({ keyType: 'A', key: op.keyA })
+    if (op.keyB) candidates.push({ keyType: 'B', key: op.keyB })
+
+    let lastErr: unknown
+    for (const c of candidates) {
+      try {
+        await dev.writeBlock(op.block, c.keyType, c.key, op.data)
+        return c
+      } catch (e) {
+        lastErr = e
+      }
+    }
+    const why = lastErr instanceof Error ? `：${lastErr.message}` : ''
+    throw new Error(`block ${op.block} 写入失败（KeyA / KeyB 都试过了）${why}`)
+  }
 
   /**
    * Gen1A / Gen2 的整卡写入列表（含 trailer）。
@@ -284,7 +320,7 @@ export function WriteCardPage() {
       // 普通通道：用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块。
       // 卡包的 keys 来自读取过程，导入文件/手动粘贴的 keys 从 trailer 里解析，
       // 两条路都走这里。
-      if (plan.length === 0) {
+      if (writePlan.length === 0) {
         const sectors = activeDump?.sectorCount ?? 0
         throw new Error(
           sectors === 0
@@ -294,51 +330,42 @@ export function WriteCardPage() {
         )
       }
 
-      // 逐块写：KeyA 优先，失败自动换 KeyB。很多卡 KeyA 被设成不可读、
-      // 或者访问位只允许 KeyB 写，只用一把钥匙会不明不白地失败。
+      const dev = device
       const used: { keyType: KeyType; key: string }[] = []
-      for (let i = 0; i < plan.length; i++) {
-        const op = plan[i]
-        const candidates: { keyType: KeyType; key: string }[] = []
-        if (op.keyA) candidates.push({ keyType: 'A', key: op.keyA })
-        if (op.keyB) candidates.push({ keyType: 'B', key: op.keyB })
 
-        let ok = false
-        let lastErr: unknown
-        for (const c of candidates) {
-          try {
-            await device.writeBlock(op.block, c.keyType, c.key, op.data)
-            used.push(c)
-            ok = true
-            break
-          } catch (e) {
-            lastErr = e
-          }
-        }
-        if (!ok) {
-          const why = lastErr instanceof Error ? `：${lastErr.message}` : ''
-          throw new Error(`block ${op.block} 写入失败（KeyA / KeyB 都试过了）${why}`)
-        }
-        setProgress(Math.round(((i + 1) / plan.length) * 90))
+      // 第一批：数据块
+      for (let i = 0; i < writePlan.length; i++) {
+        used.push(await writeOne(dev, writePlan[i]))
+        setProgress(Math.round(((i + 1) / writePlan.length) * 70))
       }
 
-      // 真校验：逐块读回来比。
-      // 原来这里是 `setStatus('verifying')` 然后 sleep(500) 就宣布完成 —— 什么也没验，
-      // 只是让 UI 看起来负责。写卡不校验，等于把「写没写进去」交给运气。
+      // 校验数据块 —— 必须排在写 trailer 之前。
+      // trailer 一写，这个扇区的 KeyA/KeyB 就变成新值，拿写入时的旧 key 去读会被拒，
+      // 校验会全部误报失败。原来这里是 sleep(500) 假装验证，现在是真的读回来比。
       setStatus('verifying')
       let bad = 0
-      for (let i = 0; i < plan.length; i++) {
-        const op = plan[i]
+      for (let i = 0; i < writePlan.length; i++) {
+        const op = writePlan[i]
         try {
           const back = await device.readBlock(op.block, used[i].keyType, used[i].key)
           if (back.toLowerCase() !== op.data.toLowerCase()) bad++
         } catch {
           bad++
         }
-        setProgress(90 + Math.round(((i + 1) / plan.length) * 10))
+        setProgress(70 + Math.round(((i + 1) / writePlan.length) * 25))
       }
       if (bad > 0) {
-        throw new Error(`写入后校验失败：${bad}/${plan.length} 块读回来和写入值不一致`)
+        throw new Error(`写入后校验失败：${bad}/${writePlan.length} 块读回来和写入值不一致`)
+      }
+
+      // 第三批：trailer。放在最后、且不做读回校验 —— 写完之后密钥是新值，
+      // 用新 key 读又可能被访问位禁止（这是合法的），两种情况都会误报。
+      if (writeTrailer && trailerPlan.length > 0) {
+        setStatus('writing')
+        for (let i = 0; i < trailerPlan.length; i++) {
+          await writeOne(dev, trailerPlan[i])
+          setProgress(95 + Math.round(((i + 1) / trailerPlan.length) * 5))
+        }
       }
 
       setStatus('done')
@@ -346,7 +373,7 @@ export function WriteCardPage() {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, plan, rawOps, source, selectedDump, activeDump])
+  }, [device, channel, lfMode, lfId, lfTarget, writePlan, trailerPlan, writeTrailer, rawOps, source, selectedDump, activeDump])
 
   // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
   // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，
@@ -354,7 +381,7 @@ export function WriteCardPage() {
   const canWrite = lfMode
     ? lfId.length === 10
     : channel === 'normal'
-      ? plan.length > 0
+      ? writePlan.length > 0
       : rawOps.length > 0
 
   const channels: { value: WriteChannel; label: string }[] = [
@@ -441,18 +468,37 @@ export function WriteCardPage() {
           </div>
 
           {channel === 'normal' && (
-            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-              普通通道用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块，trailer 本身不写
-              （写错一次卡就废）。当前覆盖 <b>{coveredSectors}</b> 个扇区、<b>{plan.length}</b> 块，
-              写完会逐块读回校验。
-              {activeDump && coveredSectors < activeDump.sectorCount && (
-                <span className="text-[var(--warning)]">
-                  {' '}另有 {activeDump.sectorCount - coveredSectors} 个扇区没有可用密钥，会被跳过。
+            <div className="space-y-2">
+              <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                普通通道用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块。当前覆盖{' '}
+                <b>{coveredSectors}</b> 个扇区、<b>{totalWrites}</b> 块，写完会逐块读回校验。
+                {activeDump && coveredSectors < activeDump.sectorCount && (
+                  <span className="text-[var(--warning)]">
+                    {' '}另有 {activeDump.sectorCount - coveredSectors} 个扇区没有可用密钥，会被跳过。
+                  </span>
+                )}
+                <br />
+                密钥来源：卡包用读取时的密钥，导入文件 / 手动粘贴从 trailer 解析。
+                0 扇区第 0 块（UID）不写，改 UID 请用 Gen2 / GDM 通道。
+              </p>
+
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={writeTrailer}
+                  onChange={(e) => setWriteTrailer(e.target.checked)}
+                  className="mt-0.5 accent-[var(--warning)]"
+                />
+                <span className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  同时写入 trailer（KeyA / KeyB / 访问位），{trailerPlan.length} 块
+                  <span className="text-[var(--warning)]">
+                    {' '}—— 访问位写错会让卡片永久锁死，这部分不做读回校验。
+                  </span>
+                  <br />
+                  不开这个开关，新卡的密钥仍是出厂默认，不能直接替代原卡。
                 </span>
-              )}
-              <br />
-              密钥来源：卡包用读取时的密钥，导入文件 / 手动粘贴从 trailer 解析。要整卡克隆（含密钥）请用 Gen1A / Gen2。
-            </p>
+              </label>
+            </div>
           )}
 
           {/* Data source */}
