@@ -60,6 +60,11 @@ jobs:
       - name: 构建（含类型检查）
         run: npm run build
 
+      # 发布前再验一次算法。CI 已经在同一个 commit 上跑过，但 release 是自己
+      # 重新编译的（不同 job、不同产物缓存），没有理由相信它一定同源同结果。
+      - name: 密码学自检
+        run: node scripts/selftest-crypto.mjs
+
       - name: 打包单文件版
         run: npm run build:single
 
