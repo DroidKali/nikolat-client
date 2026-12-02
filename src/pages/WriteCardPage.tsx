@@ -1,14 +1,23 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { Upload, CheckCircle, AlertCircle, Radio, FileUp } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
 import { wallet } from '@/lib/wallet/store'
-import type { CardDump } from '@/lib/types'
+import type { CardDump, KeyType } from '@/lib/types'
 import { bytes2hex } from '@/lib/hex'
+import { sectorToBlock, blocksInSector } from '@/lib/protocol/mifare'
 
 type WriteChannel = 'normal' | 'gen1a' | 'gen2'
 type DataSource = 'wallet' | 'manual' | 'file'
 type WriteStatus = 'idle' | 'writing' | 'verifying' | 'done' | 'error'
+
+/** 普通通道的一次写块操作 */
+interface WriteOp {
+  block: number
+  keyType: KeyType
+  key: string
+  data: string
+}
 
 export function WriteCardPage() {
   const { device, connected } = useDevice()
@@ -27,21 +36,43 @@ export function WriteCardPage() {
   const [fileName, setFileName] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const loadDumps = useCallback(async () => {
-    const all = await wallet.getAll()
-    setDumps(all)
+  // 之前这里是 `useState(() => { loadDumps() })` —— useState 的初始化函数是给
+  // 初始值用的，不是生命周期钩子。它会在 render 期间跑副作用（setDumps），
+  // StrictMode 下还执行两次，而且返回值直接被丢弃。
+  // 现在直接写在 effect 里，带 alive 守卫，避免卸载后 setState。
+  useEffect(() => {
+    let alive = true
+    wallet
+      .getAll()
+      .then((all) => {
+        if (alive) setDumps(all)
+      })
+      .catch(() => {
+        // db error
+      })
+    return () => {
+      alive = false
+    }
   }, [])
-
-  useState(() => { loadDumps() })
 
   const handleFileImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setFileName(file.name)
+    // 先清空：换文件后如果新文件解析失败，旧数据还留着就会被当成新数据写进去
+    setFileBlocks([])
+    setErrorMsg('')
+    setStatus('idle')
+
     const reader = new FileReader()
     if (file.name.endsWith('.bin')) {
       reader.onload = () => {
         const buf = new Uint8Array(reader.result as ArrayBuffer)
+        if (buf.length === 0 || buf.length % 16 !== 0) {
+          setErrorMsg(`文件 ${buf.length} 字节，不是 16 的整数倍，不像标准 M1 转储`)
+          setStatus('error')
+          return
+        }
         const blocks: string[] = []
         for (let i = 0; i < buf.length; i += 16) {
           blocks.push(bytes2hex(buf.slice(i, i + 16)))
@@ -53,6 +84,11 @@ export function WriteCardPage() {
       reader.onload = () => {
         const text = reader.result as string
         const blocks = text.split('\n').map(l => l.trim()).filter(l => /^[0-9a-fA-F]{32}$/.test(l))
+        if (blocks.length === 0) {
+          setErrorMsg('文件里没有找到 32 位十六进制的块（.eml / .mct 每块一行）')
+          setStatus('error')
+          return
+        }
         setFileBlocks(blocks)
       }
       reader.readAsText(file)
@@ -73,6 +109,67 @@ export function WriteCardPage() {
     return []
   }, [source, selectedDump, manualHex, fileBlocks])
 
+  /**
+   * 普通通道的写入计划。
+   *
+   * 块号用 sectorToBlock(s) + b 绝对计算，不靠累加 —— 原来那版是 `blockIdx++`
+   * 一路加下去，而且 trailer 在内层 `blockIdx++` 之后外层又 `blockIdx++` 一次，
+   * 每个扇区多跳一块，从第二个扇区起全部写到错误位置。
+   *
+   * trailer（扇区最后一块）一律跳过：里面是 KeyA/KeyB 和访问位，写错一次卡就废。
+   */
+  const buildPlan = useCallback((): WriteOp[] => {
+    const dump = selectedDump
+    if (!dump?.keys) return []
+
+    const ops: WriteOp[] = []
+    for (let s = 0; s < dump.sectorCount; s++) {
+      const sk = dump.keys[s]
+      if (!sk) continue
+      const keyType: KeyType = sk.keyA ? 'A' : 'B'
+      const key = sk.keyA ?? sk.keyB
+      if (!key) continue
+
+      const base = sectorToBlock(s)
+      const trailerIdx = blocksInSector(s) - 1
+      const blocks = dump.data[s] ?? []
+
+      for (let b = 0; b < blocks.length; b++) {
+        if (b === trailerIdx) continue
+        if (!blocks[b]) continue
+        ops.push({ block: base + b, keyType, key, data: blocks[b] })
+      }
+    }
+    return ops
+  }, [selectedDump])
+
+  const plan = useMemo(() => buildPlan(), [buildPlan])
+
+  /**
+   * Gen1A / Gen2 的整卡写入列表（含 trailer）。
+   *
+   * 卡包数据按扇区存，必须用 sectorToBlock 展开 —— 如果直接 `data.flat()` 再
+   * 按数组下标当块号，只要中间有扇区没读出来，后面所有块都会整体前移，写到
+   * 错误的位置。文件/手动输入本身就是连续的，按下标走没问题。
+   */
+  const buildRawOps = useCallback((): { block: number; data: string }[] => {
+    if (source === 'wallet' && selectedDump) {
+      const ops: { block: number; data: string }[] = []
+      for (let s = 0; s < selectedDump.sectorCount; s++) {
+        const base = sectorToBlock(s)
+        const blocks = selectedDump.data[s] ?? []
+        for (let b = 0; b < blocks.length; b++) {
+          if (!blocks[b]) continue
+          ops.push({ block: base + b, data: blocks[b] })
+        }
+      }
+      return ops
+    }
+    return getBlocks().map((data, i) => ({ block: i, data }))
+  }, [source, selectedDump, getBlocks])
+
+  const rawOps = useMemo(() => buildRawOps(), [buildRawOps])
+
   const handleWrite = useCallback(async () => {
     if (!device?.connected) return
     setStatus('writing')
@@ -91,50 +188,92 @@ export function WriteCardPage() {
         return
       }
 
-      const blocks = getBlocks()
-      if (blocks.length === 0) throw new Error('无数据')
+      if (channel === 'gen1a' || channel === 'gen2') {
+        // Gen1A / Gen2 是整卡克隆，包含 trailer —— 那是复制原卡密钥所必需的，
+        // 数据来自原卡 dump，访问位和密钥本来就是配套的。
+        if (rawOps.length === 0) throw new Error('无数据')
 
-      if (channel === 'gen1a') {
-        const unlocked = await device.unlockGen1a()
-        if (!unlocked) throw new Error('Gen1A 解锁失败，非魔术卡？')
-        for (let i = 0; i < blocks.length; i++) {
-          setProgress(Math.round(((i + 1) / blocks.length) * 100))
-          await device.gen1aWriteBlock(i, blocks[i])
+        const maxBlocks = 256   // 4K 卡上限
+        const overflow = rawOps.find((op) => op.block >= maxBlocks)
+        if (overflow) {
+          throw new Error(`数据块号 ${overflow.block} 超过 4K 卡容量（最大 ${maxBlocks - 1}）`)
         }
-      } else if (channel === 'gen2') {
-        const valid = await device.gdmTestValid()
-        if (!valid) throw new Error('GDM 检测失败，非 CUID/Gen2 卡？')
-        for (let i = 0; i < blocks.length; i++) {
-          setProgress(Math.round(((i + 1) / blocks.length) * 100))
-          await device.gdmWriteBlock(i, blocks[i])
-        }
-      } else {
-        if (!selectedDump?.keys) throw new Error('普通写入需要密钥')
-        const keys = selectedDump.keys
-        let blockIdx = 0
-        for (let s = 0; s < selectedDump.sectorCount; s++) {
-          const sk = keys[s]
-          const key = sk?.keyA ?? sk?.keyB
-          if (!key) { blockIdx += (selectedDump.data[s]?.length ?? 4); continue }
-          const sectorBlocks = selectedDump.data[s] ?? []
-          for (let b = 0; b < sectorBlocks.length; b++) {
-            if (b === sectorBlocks.length - 1) { blockIdx++; continue } // skip trailer
-            setProgress(Math.round(((blockIdx + 1) / blocks.length) * 100))
-            await device.writeBlock(blockIdx, sk.keyA ? 'A' : 'B', key, sectorBlocks[b])
-            blockIdx++
+        // 卡包缺扇区时能写但不完整，说出来，别让用户以为克隆成功了
+        if (source === 'wallet' && selectedDump) {
+          const expected = selectedDump.data.reduce((n, blocks) => n + blocks.length, 0)
+          if (rawOps.length < expected) {
+            throw new Error(`数据不完整：期望 ${expected} 块，实际 ${rawOps.length} 块（有扇区没读出来，整卡克隆会缺数据）`)
           }
-          blockIdx++ // trailer skipped
         }
+
+        if (channel === 'gen1a') {
+          const unlocked = await device.unlockGen1a()
+          if (!unlocked) throw new Error('Gen1A 解锁失败，非魔术卡？')
+          for (let i = 0; i < rawOps.length; i++) {
+            setProgress(Math.round(((i + 1) / rawOps.length) * 100))
+            await device.gen1aWriteBlock(rawOps[i].block, rawOps[i].data)
+          }
+        } else {
+          const valid = await device.gdmTestValid()
+          if (!valid) throw new Error('GDM 检测失败，非 CUID/Gen2 卡？')
+          for (let i = 0; i < rawOps.length; i++) {
+            setProgress(Math.round(((i + 1) / rawOps.length) * 100))
+            await device.gdmWriteBlock(rawOps[i].block, rawOps[i].data)
+          }
+        }
+        setStatus('done')
+        return
       }
 
+      // 普通通道：必须有这一扇区的密钥，所以只能基于卡包里读出来的 dump。
+      // 选「导入文件 / 手动输入」时没有密钥，写不了。
+      if (source !== 'wallet') {
+        throw new Error('普通写入需要扇区密钥：请从「卡包」选一张已读出的卡；导入文件或手动输入请用 Gen1A / Gen2 通道')
+      }
+      if (plan.length === 0) {
+        throw new Error('没有可写的数据：检查这张卡是否读到了扇区密钥')
+      }
+
+      for (let i = 0; i < plan.length; i++) {
+        const op = plan[i]
+        await device.writeBlock(op.block, op.keyType, op.key, op.data)
+        setProgress(Math.round(((i + 1) / plan.length) * 90))
+      }
+
+      // 真校验：逐块读回来比。
+      // 原来这里是 `setStatus('verifying')` 然后 sleep(500) 就宣布完成 —— 什么也没验，
+      // 只是让 UI 看起来负责。写卡不校验，等于把「写没写进去」交给运气。
       setStatus('verifying')
-      await new Promise(r => setTimeout(r, 500))
+      let bad = 0
+      for (let i = 0; i < plan.length; i++) {
+        const op = plan[i]
+        try {
+          const back = await device.readBlock(op.block, op.keyType, op.key)
+          if (back.toLowerCase() !== op.data.toLowerCase()) bad++
+        } catch {
+          bad++
+        }
+        setProgress(90 + Math.round(((i + 1) / plan.length) * 10))
+      }
+      if (bad > 0) {
+        throw new Error(`写入后校验失败：${bad}/${plan.length} 块读回来和写入值不一致`)
+      }
+
       setStatus('done')
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, getBlocks, selectedDump])
+  }, [device, channel, lfMode, lfId, lfTarget, plan, rawOps, source, selectedDump])
+
+  // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
+  // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，
+  // 点下去才报「无数据」。
+  const canWrite = lfMode
+    ? lfId.length === 10
+    : channel === 'normal'
+      ? plan.length > 0
+      : rawOps.length > 0
 
   const channels: { value: WriteChannel; label: string }[] = [
     { value: 'normal', label: '普通' },
@@ -218,6 +357,14 @@ export function WriteCardPage() {
               </button>
             ))}
           </div>
+
+          {channel === 'normal' && (
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              普通通道只写数据块，跳过每个扇区最后一块（trailer，里面是 Key 和访问位，
+              写错一次卡就废）。当前可写 <b>{plan.length}</b> 块，写完会逐块读回校验。
+              要整卡克隆（含密钥）请用 Gen1A / Gen2。
+            </p>
+          )}
 
           {/* Data source */}
           <div className="flex flex-wrap gap-2">
@@ -312,7 +459,7 @@ export function WriteCardPage() {
       <div className="flex items-center gap-4">
         <button
           onClick={() => { handleWrite() }}
-          disabled={!connected || status === 'writing' || status === 'verifying' || (!lfMode && getBlocks().length === 0 && !selectedDump) || (lfMode && lfId.length !== 10)}
+          disabled={!connected || status === 'writing' || status === 'verifying' || !canWrite}
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40"
         >
           <Upload size={16} />
@@ -325,13 +472,13 @@ export function WriteCardPage() {
               <div
                 className="h-full rounded-full transition-all duration-200"
                 style={{
-                  width: status === 'verifying' ? '100%' : `${progress}%`,
+                  width: `${progress}%`,
                   background: status === 'verifying' ? 'var(--warning)' : 'var(--accent)',
                 }}
               />
             </div>
             <span className="text-xs text-[var(--text-muted)]">
-              {status === 'writing' ? `写入中... ${progress}%` : '校验中...'}
+              {status === 'writing' ? `写入中... ${progress}%` : `读回校验中... ${progress}%`}
             </span>
           </div>
         )}
