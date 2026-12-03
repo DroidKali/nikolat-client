@@ -61,45 +61,54 @@ export function KeyCrackPage() {
     addLog(mkLog('info', `策略: ${strategy}`))
     addLog(mkLog('info', `标签: ${tagInfo.uid} (${tagInfo.sectorCount} 扇区)`))
 
-    addLog(mkLog('info', `尝试 ${DEFAULT_KEYS.length} 个默认密钥 (fchk)...`))
     try {
       const sectors = Array.from({ length: tagInfo.sectorCount }, (_, i) => i)
-      setInProgress(new Set(sectors))
-      const fchkResult = await device.checkAllKeys(sectors, DEFAULT_KEYS)
+      // fchk 是「路由判断」，不是「必需步骤」：命中任何一把钥匙，nested 都比
+      // darkside 快得多也稳得多。但明确选了 Darkside 就不该跑 —— 全加密卡必然
+      // 全灭，32 扇区 × N 把钥匙只是白等，日志里那句「找到 0/32」还会让人以为
+      // 策略根本没生效。
+      let fchkResult: KeyMap = initKeyMap(tagInfo.sectorCount)
+      if (strategy === AttackType.DARKSIDE) {
+        addLog(mkLog('info', '策略=Darkside：跳过字典扫描（darkside 本身不需要密钥；想先试默认密钥请选「自动」）'))
+      } else {
+        addLog(mkLog('info', `尝试 ${DEFAULT_KEYS.length} 个默认密钥 (fchk)...`))
+        setInProgress(new Set(sectors))
+        fchkResult = await device.checkAllKeys(sectors, DEFAULT_KEYS)
 
-      let foundCount = 0
-      for (const s of sectors) {
-        const sk = fchkResult[s]
-        if (sk.keyA) foundCount++
-        if (sk.keyB) foundCount++
-      }
-      setKeyMap(fchkResult)
-      setInProgress(new Set())
+        let foundCount = 0
+        for (const s of sectors) {
+          const sk = fchkResult[s]
+          if (sk.keyA) foundCount++
+          if (sk.keyB) foundCount++
+        }
+        setKeyMap(fchkResult)
+        setInProgress(new Set())
 
-      addLog(mkLog('success', `字典攻击: 找到 ${foundCount}/${tagInfo.sectorCount * 2} 个密钥`))
+        addLog(mkLog('success', `字典攻击: 找到 ${foundCount}/${tagInfo.sectorCount * 2} 个密钥`))
 
-      const allFound = sectors.every(s => fchkResult[s].keyA && fchkResult[s].keyB)
-      if (allFound) {
-        addLog(mkLog('success', `全部 ${tagInfo.sectorCount * 2} 个密钥已恢复`))
-        setRunning(false)
-        return
-      }
+        const allFound = sectors.every(s => fchkResult[s].keyA && fchkResult[s].keyB)
+        if (allFound) {
+          addLog(mkLog('success', `全部 ${tagInfo.sectorCount * 2} 个密钥已恢复`))
+          setRunning(false)
+          return
+        }
 
-      const sectorsWithKeyA = sectors.filter(s => fchkResult[s].keyA && !fchkResult[s].keyB)
-      if (sectorsWithKeyA.length > 0) {
-        addLog(mkLog('info', `尝试通过 Key A 读取 ${sectorsWithKeyA.length} 个扇区的 Key B...`))
-        try {
-          const updated = await device.tryReadKeyBByKeyA(fchkResult)
-          setKeyMap(updated)
-          let extraFound = 0
-          for (const s of sectorsWithKeyA) {
-            if (updated[s].keyB) extraFound++
+        const sectorsWithKeyA = sectors.filter(s => fchkResult[s].keyA && !fchkResult[s].keyB)
+        if (sectorsWithKeyA.length > 0) {
+          addLog(mkLog('info', `尝试通过 Key A 读取 ${sectorsWithKeyA.length} 个扇区的 Key B...`))
+          try {
+            const updated = await device.tryReadKeyBByKeyA(fchkResult)
+            setKeyMap(updated)
+            let extraFound = 0
+            for (const s of sectorsWithKeyA) {
+              if (updated[s].keyB) extraFound++
+            }
+            if (extraFound > 0) {
+              addLog(mkLog('success', `通过访问位恢复了 ${extraFound} 个 Key B`))
+            }
+          } catch {
+            // non-critical
           }
-          if (extraFound > 0) {
-            addLog(mkLog('success', `通过访问位恢复了 ${extraFound} 个 Key B`))
-          }
-        } catch {
-          // non-critical
         }
       }
 
@@ -109,11 +118,11 @@ export function KeyCrackPage() {
         return
       }
 
-      const knownSector = sectors.find(s => fchkResult[s].keyA || fchkResult[s].keyB)
+      let knownSector = sectors.find(s => fchkResult[s].keyA || fchkResult[s].keyB)
 
       if (knownSector === undefined) {
         if (strategy !== 'auto' && strategy !== AttackType.DARKSIDE) {
-          addLog(mkLog('error', '无已知密钥，需要 Darkside 攻击但未选择该策略'))
+          addLog(mkLog('error', `无已知密钥：所选策略「${strategy}」需要至少一个已知扇区密钥。改用 Darkside，或选「自动」`))
           setRunning(false)
           return
         }
@@ -185,8 +194,28 @@ export function KeyCrackPage() {
             addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 nonce)...`))
             const result = await solverRef.current.solve({ type: 'darkside', data: dsData })
             if (result.keys.length > 0) {
-              addLog(mkLog('success', `Darkside 恢复密钥: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
-              setKeyMap(prev => ({ ...prev, [0]: { ...prev[0], keyA: result.keys[0] } }))
+              const recovered = result.keys[0]
+              addLog(mkLog('success', `Darkside 恢复密钥: ${recovered} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
+
+              // 先认证一次再往下走。darkside 的结论是数学推导，但接下来的 nested
+              // 完全依赖它；花一次认证换「31 个扇区不会全部白跑」很值。
+              // 小程序拿到密钥后也是先 X(verify) 再继续 nested。
+              let verified = false
+              try {
+                const chk = await device.checkAllKeys([0], [recovered])
+                verified = !!chk[0]?.keyA
+              } catch {
+                verified = false
+              }
+
+              if (verified) {
+                fchkResult = { ...fchkResult, 0: { ...fchkResult[0], keyA: recovered } }
+                knownSector = 0
+                setKeyMap(prev => ({ ...prev, 0: { ...prev[0], keyA: recovered } }))
+                addLog(mkLog('success', 'S00 Key A 认证通过，继续解其余扇区...'))
+              } else {
+                addLog(mkLog('error', 'Darkside 算出的密钥认证不通过，已停止 —— 不拿未验证的密钥往下走'))
+              }
             } else {
               addLog(mkLog('error', 'Darkside: 采到的 nonce 解不出密钥'))
             }
@@ -199,7 +228,9 @@ export function KeyCrackPage() {
           addLog(mkLog('error', `Darkside 失败: ${e instanceof Error ? e.message : '未知错误'}`))
         }
         setInProgress(new Set())
-      } else {
+      }
+
+      if (knownSector !== undefined) {
         const srcKey = fchkResult[knownSector].keyA ?? fchkResult[knownSector].keyB!
         const srcType = fchkResult[knownSector].keyA ? 0x60 : 0x61
         addLog(mkLog('info', `扇区 ${knownSector} 有已知密钥，检测 nonce 类型...`))
