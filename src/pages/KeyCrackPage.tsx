@@ -9,6 +9,7 @@ import type { KeyMap, DarksideData, NestedData, StaticNestedData } from '@/lib/t
 import { CryptoSolver } from '@/lib/crypto'
 import { beep } from '@/lib/feedback'
 import { buildKeyDict } from '@/lib/keydict'
+import { CardProfile } from '@/lib/cardtype'
 import { hex2bytes, bytes2hex } from '@/lib/hex'
 import {
   parseDarkside, parseNestedDist, parseNestedNt,
@@ -99,8 +100,13 @@ export function KeyCrackPage() {
       // 这一步必须放在最前面：之前它不存在，所以一张 Gen1a 卡会被一路判成
       // "新型全加密卡 → 无解"，而它其实是全场最好读的一张。
       try {
-        if (await device.detectGen1a()) {
+        const sense = await device.identifyCard()
+        addLog(mkLog('info', `卡型: ${sense.label}${sense.maxBlock != null ? ` · max_block ${sense.maxBlock}` : ''}`))
+        addLog(mkLog('info', `判型依据: ${sense.trace.join(' | ')}`))
+
+        if (sense.profile === CardProfile.GEN1A) {
           addLog(mkLog('success', '检测到 Gen1a 魔术卡（UID 可写 / 有后门）：读写不需要密钥'))
+          try { await device.unlockGen1a() } catch { /* 读命令可能自带后门 */ }
           const total = tagInfo.sectorCount
           for (let s = 0; s < total; s++) {
             if (abortRef.current) break
@@ -133,6 +139,17 @@ export function KeyCrackPage() {
           setRunning(false)
           addLog(mkLog('info', '攻击阶段完成'))
           return
+        }
+
+        // 不是后门卡，就把「下一步该用哪种攻击」直接说清楚，别再从头试一遍
+        if (sense.profile === CardProfile.RF08S) {
+          addLog(mkLog('warn', '卡型=三代无漏洞：走 0x82 采集 + 本地 2x1NT，不需要密钥'))
+        } else if (sense.profile === CardProfile.GDM) {
+          addLog(mkLog('warn', '卡型=GDM 滚动码：读写同样不需要密钥，去「读卡」页直接读'))
+        } else if (sense.profile === CardProfile.HARD) {
+          addLog(mkLog('warn', '卡型=HardNested：必须先有一把已知密钥，否则无法开始'))
+        } else if (sense.profile === CardProfile.STATIC) {
+          addLog(mkLog('info', '卡型=StaticNested：需要一把已知密钥才能采 nonce'))
         }
       } catch {
         // 探测失败（老固件/卡片不响应）就当不是魔术卡，继续常规流程

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { Download, Play, CreditCard, Save } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
@@ -7,6 +7,7 @@ import { TagType } from '@/lib/types'
 import type { KeyMap, CardDump } from '@/lib/types'
 import { hex2bytes } from '@/lib/hex'
 import { buildKeyDict } from '@/lib/keydict'
+import { CardProfile, type CardIdentification } from '@/lib/cardtype'
 import { blocksInSector, sectorToBlock } from '@/lib/protocol/mifare'
 
 const tagTypeNames: Record<TagType, string> = {
@@ -27,6 +28,35 @@ export function ReadCardPage() {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [exportFormat, setExportFormat] = useState<'eml' | 'bin'>('eml')
+  const [ident, setIdent] = useState<{ uid: string; data: CardIdentification | null } | null>(null)
+
+  // 按 uid 派生，换卡后旧结果自动失效 —— 不用在 effect 里同步 setState
+  // （那会被 react-compiler 判成级联渲染）。
+  const profile = ident && tagInfo && ident.uid === tagInfo.uid ? ident.data : null
+  const cardTypeText = profile
+    ? profile.label
+    : (ident && tagInfo && ident.uid === tagInfo.uid ? '未能识别' : '识别中…')
+
+  // 同一张卡只判一次：effect 自动判型，用户紧接着点「读取」时复用同一个
+  // Promise。否则两条链路会同时往 BLE 发命令，响应可能串到别人头上。
+  const identRef = useRef<{ uid: string; p: Promise<CardIdentification | null> } | null>(null)
+  const identify = useCallback((uid: string) => {
+    if (!device) return Promise.resolve(null)
+    if (identRef.current?.uid === uid) return identRef.current.p
+    const p = device.identifyCard().catch(() => null)
+    identRef.current = { uid, p }
+    return p
+  }, [device])
+
+  // 扫到卡就自动判型（0x58 → 0x55 → 0x72 → 0x83 → 0x38），顺序和小程序一致。
+  // 之前只显示 SAK 推出来的 "MIFARE Classic 1K"，看不出它是不是后门卡。
+  useEffect(() => {
+    if (!device?.connected || !tagInfo) return
+    const uid = tagInfo.uid
+    let alive = true
+    identify(uid).then(data => { if (alive) setIdent({ uid, data }) })
+    return () => { alive = false }
+  }, [device, tagInfo, identify])
 
   const handleRead = useCallback(async () => {
     if (!device?.connected || !tagInfo) return
@@ -41,21 +71,28 @@ export function ReadCardPage() {
       const sc = tagInfo.sectorCount
       const sectors = Array.from({ length: sc }, (_, i) => i)
 
-      // 字典来自设置页（可增删、已持久化）。之前这里用的是常量 DEFAULT_KEYS，
-      // 所以在设置里加多少把都没用 —— 「加上了还是读不到」就是这么来的。
-      const { dict, fromSettings, fromHistory, historyEnabled } = await buildKeyDict()
-      const keyMap = await device.checkAllKeys(sectors, dict)
-      const anyKey = sectors.some(s => keyMap[s]?.keyA || keyMap[s]?.keyB)
+      // 先判型：Gen1a / GDM 这类卡有后门，压根不需要密钥，直接走直读分支。
+      const sense = profile ?? await identify(tagInfo.uid)
+      if (!sense) throw new Error('卡型识别失败：设备没有响应，先把卡重新放稳再试')
+      const gen1a = sense.profile === CardProfile.GEN1A
 
-      // 一个扇区都认证不上时试 0x55：Gen1a 魔术卡有后门，整卡直读，不要密钥。
-      let gen1a = false
-      if (!anyKey) {
-        try { gen1a = await device.detectGen1a() } catch { gen1a = false }
+      let keyMap: KeyMap = {}
+      for (const s of sectors) keyMap[s] = { keyA: null, keyB: null }
+
+      let kd: Awaited<ReturnType<typeof buildKeyDict>> | null = null
+      if (!gen1a) {
+        // 字典来自设置页（可增删、已持久化）。之前这里用的是常量 DEFAULT_KEYS，
+        // 所以在设置里加多少把都没用 —— 「加上了还是读不到」就是这么来的。
+        kd = await buildKeyDict()
+        keyMap = await device.checkAllKeys(sectors, kd.dict)
       }
+      const anyKey = sectors.some(s => keyMap[s]?.keyA || keyMap[s]?.keyB)
 
       const sectorData: string[][] = []
 
       if (gen1a) {
+        // 0x52 解锁一次再读。写卡页也是这个顺序，魔术卡的后门需要先开。
+        try { await device.unlockGen1a() } catch { /* 有的固件读命令自己会开后门 */ }
         for (let s = 0; s < sc; s++) {
           setProgress(Math.round(((s + 1) / sc) * 100))
           const base = sectorToBlock(s)
@@ -83,11 +120,12 @@ export function ReadCardPage() {
         setKeys({ ...keyMap })
       } else {
         if (!anyKey) {
+          const tried = kd ? kd.dict.length : 0
           throw new Error(
-            `试了 ${dict.length} 把密钥（设置 ${fromSettings}`
-            + `${historyEnabled ? ` + 卡包历史 ${fromHistory}` : ''}），`
-            + '没有任何扇区认证通过，而且这张卡不是 Gen1a 魔术卡。'
-            + '请把这张卡的真实密钥加进设置，或先去「破解」页跑一次。',
+            `卡型判定为「${sense.label}」，试了 ${tried} 把密钥`
+            + `（设置 ${kd?.fromSettings ?? 0}`
+            + `${kd?.historyEnabled ? ` + 卡包历史 ${kd.fromHistory}` : ''}），`
+            + '没有任何扇区认证通过。请把真实密钥加进设置，或先去「破解」页跑一次。',
           )
         }
         setKeys(keyMap)
@@ -122,7 +160,7 @@ export function ReadCardPage() {
     } finally {
       setReading(false)
     }
-  }, [device, tagInfo])
+  }, [device, tagInfo, profile, identify])
 
   const handleSave = useCallback(async () => {
     if (!data || !tagInfo || !keys) return
@@ -185,12 +223,13 @@ export function ReadCardPage() {
 
       {connected && tagInfo && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 sm:gap-3">
             {[
               { label: 'UID', value: tagInfo.uid },
               { label: 'ATQA', value: tagInfo.atqa },
               { label: 'SAK', value: tagInfo.sak },
               { label: '类型', value: tagTypeNames[tagInfo.tagType] },
+              { label: '卡型', value: cardTypeText },
               { label: '扇区', value: tagInfo.sectorCount.toString() },
             ].map(({ label, value }) => (
               <div key={label} className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">

@@ -13,7 +13,7 @@ import {
   cmdGen1aReadBlock, cmdGen1aWriteBlock, cmdUnlockGen1a,
   cmdGdmTestValid, cmdGdmReadBlock, cmdGdmWriteBlock,
   cmdReadLF, cmdWriteT55xx, cmdWrite82xx,
-  STATUS,
+  STATUS, statusName,
 } from '@/lib/protocol/commands'
 import {
   parseTagScan, type ResponseFrame,
@@ -26,6 +26,9 @@ import { bytes2hex, hex2bytes, chunkArray } from '@/lib/hex'
 import type {
   TagInfo, TagType, KeyType, KeyMap, DeviceType,
 } from '@/lib/types'
+import {
+  CardProfile, CARD_PROFILE_LABEL, type CardIdentification,
+} from '@/lib/cardtype'
 
 export class NfcDevice {
   readonly ble: BleConnection
@@ -78,6 +81,71 @@ export class NfcDevice {
     const name = (this.deviceName || this.ble.deviceName).toLowerCase()
     if (name.includes('svip')) this.deviceType = 'svipcopy'
     else if (name.includes('mini') || name.includes('rcopy')) this.deviceType = 'minicopy'
+  }
+
+  /**
+   * 卡型判定。顺序与判据照搬小程序 A()：
+   *   0x58 容量 → 0x55 Gen1A → (fw≥1.3) 0x72 GDM → (fw≥1.9) 0x83 RF08S
+   *             → 0x38 nonce 类型（0=weak / 36=static / 37=hard）
+   *
+   * 最后一步才区分「普通 M1 / StaticNested / HardNested」，它是设备在不认证
+   * 的情况下对 PRNG 行为的探测 —— 比我们自己按 SAK 猜要可靠得多。
+   */
+  async identifyCard(): Promise<CardIdentification> {
+    const trace: string[] = []
+    let maxBlock: number | null = null
+
+    try {
+      const r = await this.ble.sendCommand(cmdSizeCheck(), 3000)
+      if (r.status === STATUS.HF_TAG_OK && r.data?.length) {
+        maxBlock = r.data[0]
+        trace.push(`0x58 容量: max_block=${maxBlock}`)
+      } else {
+        trace.push(`0x58 容量: ${statusName(r.status)}`)
+      }
+    } catch {
+      trace.push('0x58 容量: 超时')
+    }
+
+    const done = (profile: CardProfile): CardIdentification => ({
+      profile, label: CARD_PROFILE_LABEL[profile], maxBlock, trace,
+    })
+
+    // Gen1a：后门卡，UID 可写，读写不需要密钥
+    try {
+      const r = await this.ble.sendCommand(cmdGen1aDetect(), 3000)
+      trace.push(`0x55 Gen1A: ${statusName(r.status)}`)
+      if (r.status === STATUS.HF_TAG_OK) return done(CardProfile.GEN1A)
+    } catch { trace.push('0x55 Gen1A: 超时') }
+
+    // GDM（CUID / Gen2 滚动码），固件 ≥ v1.3（code 259）
+    if ((this.firmwareCode ?? 0) >= 259) {
+      try {
+        const r = await this.ble.sendCommand(cmdGdmTestValid(), 3000)
+        trace.push(`0x72 GDM: ${statusName(r.status)}`)
+        if (r.status === STATUS.HF_TAG_OK) return done(CardProfile.GDM)
+      } catch { trace.push('0x72 GDM: 超时') }
+    }
+
+    // FM11RF08S（三代无漏洞），固件 ≥ v1.9（code 265）
+    if ((this.firmwareCode ?? 0) >= 265) {
+      try {
+        const r = await this.checkRF08s()
+        trace.push(`0x83 RF08S: ${statusName(r.status)}`)
+        if (r.status === STATUS.HF_TAG_OK) return done(CardProfile.RF08S)
+      } catch { trace.push('0x83 RF08S: 超时') }
+    }
+
+    // nonce 行为：0=weak，36=static，37=hard
+    try {
+      const r = await this.ble.sendCommand(cmdWeakNestedDetect(), 4000)
+      trace.push(`0x38 nonce: ${statusName(r.status)}`)
+      if (r.status === STATUS.HF_TAG_OK) return done(CardProfile.WEAK)
+      if (r.status === STATUS.NESTED_TAG_IS_STATIC) return done(CardProfile.STATIC)
+      if (r.status === STATUS.NESTED_TAG_IS_HARD) return done(CardProfile.HARD)
+    } catch { trace.push('0x38 nonce: 超时') }
+
+    return done(CardProfile.MAYBE)
   }
 
   async scanTag(): Promise<TagInfo> {
