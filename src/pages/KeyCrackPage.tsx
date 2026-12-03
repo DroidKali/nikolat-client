@@ -276,7 +276,13 @@ export function KeyCrackPage() {
                 addLog(mkLog('warn', `SAK=${tagInfo.sak} ATQA=${tagInfo.atqa}${tagInfo.ats ? ` ATS=${tagInfo.ats}` : ''} 不像标准 M1`))
                 addLog(mkLog('warn', '这多半是 CPU 卡 / 14443-4：M1 那一套（含 hardnested）对它都不适用，换工具也没用'))
               } else {
-                addLog(mkLog('info', '剩下的路只有 Hardnested（需要 bitflip 表，本工具未实现），或从别处拿到任一把已知密钥'))
+                // 这里必须说准：darkside 是唯一「不需要任何已知密钥」的 M1 攻击。
+                // nested / staticnested / hardnested 全部要先有一把能认证成功的
+                // 密钥（拿它去和卡片做认证、采目标扇区的 nonce）。所以 0 把密钥
+                // 时，hardnested 不是「还没实现」，是「前提根本不成立」。
+                addLog(mkLog('warn', 'darkside 是唯一不需要已知密钥的 M1 攻击；它被设备拒绝，而当前 0 把密钥'))
+                addLog(mkLog('warn', 'Nested / StaticNested / Hardnested 都要求先有一把能认证的密钥，所以这条路也走不了'))
+                addLog(mkLog('info', '结论：这张卡在本设备上无解。换 PM3 也一样 —— 不是工具差，是缺一个入口密钥'))
               }
             } else {
               // 0x82 的载荷是块号（小程序 te() 传的是 n.block），block 15 → 扇区 3。
