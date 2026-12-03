@@ -4,7 +4,7 @@ import { KeyMapGrid } from '@/components/KeyMapGrid'
 import { AttackLog } from '@/components/AttackLog'
 import type { LogEntry } from '@/components/AttackLog'
 import { useDevice } from '@/lib/hooks/useDevice'
-import { DEFAULT_KEYS, AttackType } from '@/lib/types'
+import { DEFAULT_KEYS, AttackType, TagType } from '@/lib/types'
 import type { KeyMap, DarksideData, NestedData, StaticNestedData } from '@/lib/types'
 import { CryptoSolver } from '@/lib/crypto'
 import { hex2bytes, bytes2hex } from '@/lib/hex'
@@ -69,7 +69,16 @@ export function KeyCrackPage() {
 
     addLog(mkLog('info', '开始密钥恢复...'))
     addLog(mkLog('info', `策略: ${strategy}`))
-    addLog(mkLog('info', `标签: ${tagInfo.uid} (${tagInfo.sectorCount} 扇区)`))
+    const TAG_TYPE_NAMES: Record<number, string> = {
+      0: '未知 / 非 M1',
+      1: 'M1 1K',
+      2: 'M1 4K',
+      3: 'M1 Mini',
+      4: 'NTAG / 14443-4',
+      5: 'EM410x',
+    }
+    addLog(mkLog('info', `标签: ${tagInfo.uid} · ${tagInfo.sectorCount} 扇区 · SAK=${tagInfo.sak} ATQA=${tagInfo.atqa}${tagInfo.ats ? ` ATS=${tagInfo.ats}` : ''}`))
+    addLog(mkLog('info', `卡型: ${TAG_TYPE_NAMES[tagInfo.tagType] ?? `未知(${tagInfo.tagType})`}`))
 
     try {
       const sectors = Array.from({ length: tagInfo.sectorCount }, (_, i) => i)
@@ -256,7 +265,19 @@ export function KeyCrackPage() {
                 addLog(mkLog('warn', '固件低于 1.9 不支持 0x83 判型，上面的「不是 RF08S」不作数'))
               }
               addLog(mkLog('info', '不是 FM11RF08S：darkside 与三代路径都不适用'))
-              addLog(mkLog('info', '剩下的路只有 Hardnested（需要 bitflip 表，本工具未实现），或先拿到任一把已知密钥'))
+
+              // darkside 只能打 M1。这张卡如果压根不是 M1（SAK 带 0x20、
+              // 有 ATS，那是 ISO14443-4），hardnested 也一样没用 —— 它只是
+              // 另一种「猜 M1 的 Crypto1 密钥」的方法。先说清楚，免得白折腾。
+              const isM1 = tagInfo.tagType === TagType.MF1_1K
+                || tagInfo.tagType === TagType.MF1_4K
+                || tagInfo.tagType === TagType.MF1_MINI
+              if (!isM1) {
+                addLog(mkLog('warn', `SAK=${tagInfo.sak} ATQA=${tagInfo.atqa}${tagInfo.ats ? ` ATS=${tagInfo.ats}` : ''} 不像标准 M1`))
+                addLog(mkLog('warn', '这多半是 CPU 卡 / 14443-4：M1 那一套（含 hardnested）对它都不适用，换工具也没用'))
+              } else {
+                addLog(mkLog('info', '剩下的路只有 Hardnested（需要 bitflip 表，本工具未实现），或从别处拿到任一把已知密钥'))
+              }
             } else {
               // 0x82 的载荷是块号（小程序 te() 传的是 n.block），block 15 → 扇区 3。
               // 采到的是 uid(4) + A{nt,nt_enc,par} + B{nt,nt_enc,par} 共 22 字节。
