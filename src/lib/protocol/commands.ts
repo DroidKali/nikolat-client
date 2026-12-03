@@ -77,6 +77,46 @@ export const STATUS = {
   FLASH_OPERATE_OK: 102,
 } as const
 
+/**
+ * 状态码 → 人话。
+ *
+ * 之前 UI 只判断 `data.length < 32` 就报「无数据」，把所有失败原因糊成一团：
+ * 「卡片不支持 darkside」（32/34）、「卡片被移动了」（35）、「真的一时没采到」
+ * 看起来一模一样，只能盲试。名字直接取自小程序的状态表，不是自己编的。
+ */
+const STATUS_NAMES: Record<number, string> = {
+  0: '成功',
+  1: '未检测到卡片',
+  2: '卡片移开过快',
+  3: 'CRC 校验异常',
+  4: '卡片冲突',
+  5: '异或校验错误',
+  6: '密钥错误（MF_ERRAUTH）',
+  7: '奇偶校验错误',
+  8: '不支持的卡片类型',
+  10: '参数错误',
+  32: '新型全加密卡（darkside 不适用）',
+  33: '非全加密卡，拿到了幸运认证',
+  34: '新型全加密卡（设备未发送）',
+  35: '卡片被移动或更换',
+  36: '静态 NT 卡',
+  37: 'Hard 卡（无法预测 NT）',
+  39: 'darkside 超过重试上限',
+  41: '无法读取的加密 M1',
+  44: 'ST NT2 可变卡',
+  47: '解密服务器错误',
+  48: '解密端错误',
+  49: '解密 CPU 超限',
+  51: '静态 Hard 卡',
+  64: 'LF 卡就绪',
+  102: '操作成功',
+}
+
+export function statusName(status: number): string {
+  const n = STATUS_NAMES[status]
+  return n ? `${n} (0x${status.toString(16)})` : `未知状态 0x${status.toString(16)}`
+}
+
 export function cmd14aScan(): { cmd: number; data: null } {
   return { cmd: CMD.SCAN_TAG_FIELD, data: null }
 }

@@ -12,6 +12,7 @@ import {
   parseDarkside, parseNestedDist, parseNestedNt,
   parseStaticNestedNt,
 } from '@/lib/protocol/parser'
+import { STATUS, statusName } from '@/lib/protocol/commands'
 
 const attackOptions = [
   { value: 'auto', label: '自动' },
@@ -118,17 +119,50 @@ export function KeyCrackPage() {
         }
 
         addLog(mkLog('info', '无已知密钥，启动 Darkside 攻击...'))
+
+        // 参数对齐小程序 requestDarksideRecovery 的真实调用：p(3, 96, 21, cb)
+        //   block=3（不是 0）, keyType=96(KeyA), retries=21
+        // 而且它是「循环最多 256 次」—— darkside 靠运气，单轮拿不到可用的
+        // 认证响应是常态，不是异常。这里上限 30 轮，采满两组就停。
+        const DS_BLOCK = 3
+        const DS_RETRIES = 21
+        const DS_MAX_ROUNDS = 30
+
         try {
           setInProgress(new Set([0]))
-          const dsData: DarksideData = { uid: 0, keyA: true, block: 0, cores: [] }
-          for (let attempt = 0; attempt < 8 && !abortRef.current; attempt++) {
-            const dsResp = await device.collectDarkside(0, 0x60, attempt === 0 ? 1 : 0, 15)
-            if (!dsResp.data || dsResp.data.length < 32) {
-              addLog(mkLog('warn', `Darkside 第 ${attempt + 1} 轮: 无数据`))
+          const dsData: DarksideData = { uid: 0, keyA: true, block: DS_BLOCK, cores: [] }
+          let unsupported = false
+
+          for (let round = 0; round < DS_MAX_ROUNDS && !abortRef.current; round++) {
+            const dsResp = await device.collectDarkside(
+              DS_BLOCK, 0x60, round === 0 ? 1 : 0, DS_RETRIES,
+            )
+            const st = dsResp.status
+            const len = dsResp.data?.length ?? 0
+
+            // 32/34 两个字面都是「新型全加密卡」：设备已经判定这张卡不走 darkside，
+            // 继续重试只是白等。35 是卡被移动了，也值得直接停。
+            if (st === STATUS.DARKSIDE_CANT_FIXED_NT || st === STATUS.DARKSIDE_NACK_NO_SEND) {
+              addLog(mkLog('error', `Darkside 第 ${round + 1} 轮: ${statusName(st)}`))
+              addLog(mkLog('error', '设备判定这张卡不吃 darkside，重试无意义，已停止'))
+              unsupported = true
+              break
+            }
+            if (st === STATUS.DARKSIDE_TAG_CHANGED) {
+              addLog(mkLog('error', `Darkside 第 ${round + 1} 轮: ${statusName(st)}`))
+              addLog(mkLog('error', '卡片离开了感应区，已停止；把卡放稳后重试'))
+              unsupported = true
+              break
+            }
+
+            if (!dsResp.data || len !== 32) {
+              const raw = dsResp.data ? bytes2hex(dsResp.data.slice(0, 40)) : '（空）'
+              addLog(mkLog('warn', `Darkside 第 ${round + 1} 轮: ${statusName(st)}，返回 ${len} 字节 ${raw}`))
               continue
             }
+
             const parsed = parseDarkside(dsResp.data)
-            if (attempt === 0) dsData.uid = parsed.uid
+            if (dsData.cores.length === 0) dsData.uid = parsed.uid
             dsData.cores.push({
               ntp: parsed.nt,
               par: bytes2hex(parsed.par),
@@ -136,20 +170,30 @@ export function KeyCrackPage() {
               nr: parsed.nr,
               ar: parsed.ar,
             })
-            addLog(mkLog('info', `Darkside 第 ${attempt + 1} 轮: nonce 已采集`))
+            addLog(mkLog(
+              'info',
+              `Darkside 第 ${round + 1} 轮: 采到第 ${dsData.cores.length} 组`
+              + ` (${statusName(st)} nt=${parsed.nt.toString(16).padStart(8, '0')})`,
+            ))
+            if (dsData.cores.length >= 2) break
           }
 
-          if (dsData.cores.length > 0) {
+          if (!unsupported && dsData.cores.length < 2) {
+            addLog(mkLog('error', `Darkside: ${DS_MAX_ROUNDS} 轮只采到 ${dsData.cores.length} 组有效 nonce，不够解算（需要 2 组）`))
+            addLog(mkLog('info', 'darkside 靠运气命中，可以多点几次；如果每轮都是 32/34，那就是卡本身不支持'))
+          } else if (dsData.cores.length >= 2) {
             addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 nonce)...`))
             const result = await solverRef.current.solve({ type: 'darkside', data: dsData })
             if (result.keys.length > 0) {
               addLog(mkLog('success', `Darkside 恢复密钥: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
               setKeyMap(prev => ({ ...prev, [0]: { ...prev[0], keyA: result.keys[0] } }))
             } else {
-              addLog(mkLog('error', 'Darkside: 未找到密钥'))
+              addLog(mkLog('error', 'Darkside: 采到的 nonce 解不出密钥'))
             }
-          } else {
-            addLog(mkLog('error', 'Darkside: 标签可能不存在漏洞'))
+          }
+
+          if (unsupported) {
+            addLog(mkLog('info', '这张卡需要：已知任一扇区密钥走 Nested，或 Hardnested（本工具尚未实现）'))
           }
         } catch (e) {
           addLog(mkLog('error', `Darkside 失败: ${e instanceof Error ? e.message : '未知错误'}`))
