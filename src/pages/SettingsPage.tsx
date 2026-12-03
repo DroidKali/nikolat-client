@@ -1,15 +1,23 @@
 import { useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
-import { DEFAULT_KEYS } from '@/lib/types'
+import { Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { getEngine, setEngine, type CryptoEngine } from '@/lib/crypto/wasm-loader'
+import {
+  isHexKey, loadSettings, resetKeyDict, saveSettings, type AppSettings,
+} from '@/lib/settings'
 
 export function SettingsPage() {
-  const [keys, setKeys] = useState<string[]>([...DEFAULT_KEYS])
+  // 全部状态都从 localStorage 起步，改一次存一次。
+  // 之前这里是 `useState([...DEFAULT_KEYS])`：刷新就回到出厂，而且攻击页
+  // 读的是另一份常量，所以加进去的密钥连本次会话都没生效过。
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
   const [newKey, setNewKey] = useState('')
-  const [autoRead, setAutoRead] = useState(true)
-  const [soundEnabled, setSoundEnabled] = useState(true)
-  const [historyKeys, setHistoryKeys] = useState(true)
   const [engine, setEngineState] = useState<CryptoEngine>(() => getEngine())
+
+  const { keyDict: keys, autoRead, soundEnabled, historyKeys } = settings
+
+  const patch = (p: Partial<AppSettings>) => {
+    setSettings(saveSettings(p))
+  }
 
   const changeEngine = (e: CryptoEngine) => {
     setEngineState(e)
@@ -17,14 +25,18 @@ export function SettingsPage() {
   }
 
   const addKey = () => {
-    if (/^[0-9a-fA-F]{12}$/.test(newKey) && !keys.includes(newKey.toLowerCase())) {
-      setKeys(prev => [...prev, newKey.toLowerCase()])
-      setNewKey('')
-    }
+    const k = newKey.trim().toLowerCase()
+    if (!isHexKey(k) || keys.includes(k)) return
+    patch({ keyDict: [...keys, k] })
+    setNewKey('')
   }
 
   const removeKey = (key: string) => {
-    setKeys(prev => prev.filter(k => k !== key))
+    patch({ keyDict: keys.filter(k => k !== key) })
+  }
+
+  const resetKeys = () => {
+    setSettings(saveSettings({ keyDict: resetKeyDict() }))
   }
 
   return (
@@ -34,17 +46,17 @@ export function SettingsPage() {
         <div className="space-y-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">连接后自动读卡</span>
-            <input type="checkbox" checked={autoRead} onChange={(e) => setAutoRead(e.target.checked)} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={autoRead} onChange={(e) => patch({ autoRead: e.target.checked })} className="accent-[var(--primary)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">提示音</span>
-            <input type="checkbox" checked={soundEnabled} onChange={(e) => setSoundEnabled(e.target.checked)} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={soundEnabled} onChange={(e) => patch({ soundEnabled: e.target.checked })} className="accent-[var(--primary)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">fchk 时使用历史密钥</span>
-            <input type="checkbox" checked={historyKeys} onChange={(e) => setHistoryKeys(e.target.checked)} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={historyKeys} onChange={(e) => patch({ historyKeys: e.target.checked })} className="accent-[var(--primary)]" />
           </label>
         </div>
       </section>
@@ -78,21 +90,35 @@ export function SettingsPage() {
       </section>
 
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">
-          密钥字典 ({keys.length})
-        </h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">
+            密钥字典 ({keys.length})
+          </h3>
+          <button
+            onClick={resetKeys}
+            className="flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+            title="只恢复出厂的那 19 把，自定义的会丢"
+          >
+            <RotateCcw size={12} /> 恢复默认
+          </button>
+        </div>
         <div className="flex gap-2">
           <input
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
             placeholder="FFFFFFFFFFFF"
             maxLength={12}
-            className="flex-1 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-sm font-mono outline-none focus:border-[var(--primary)]/50 text-[var(--text)] placeholder-[var(--text-muted)]"
+            className={`flex-1 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border text-sm font-mono outline-none text-[var(--text)] placeholder-[var(--text-muted)] ${
+              newKey && !isHexKey(newKey)
+                ? 'border-[var(--error)]/50'
+                : 'border-[var(--border)] focus:border-[var(--primary)]/50'
+            }`}
             onKeyDown={(e) => e.key === 'Enter' && addKey()}
           />
           <button
             onClick={addKey}
-            className="px-3 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors"
+            disabled={!isHexKey(newKey)}
+            className="px-3 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus size={16} />
           </button>

@@ -4,9 +4,12 @@ import { KeyMapGrid } from '@/components/KeyMapGrid'
 import { AttackLog } from '@/components/AttackLog'
 import type { LogEntry } from '@/components/AttackLog'
 import { useDevice } from '@/lib/hooks/useDevice'
-import { DEFAULT_KEYS, AttackType, TagType } from '@/lib/types'
+import { AttackType, TagType } from '@/lib/types'
 import type { KeyMap, DarksideData, NestedData, StaticNestedData } from '@/lib/types'
 import { CryptoSolver } from '@/lib/crypto'
+import { beep } from '@/lib/feedback'
+import { isHexKey, loadSettings } from '@/lib/settings'
+import { wallet } from '@/lib/wallet/store'
 import { hex2bytes, bytes2hex } from '@/lib/hex'
 import {
   parseDarkside, parseNestedDist, parseNestedNt,
@@ -90,9 +93,33 @@ export function KeyCrackPage() {
       if (strategy === AttackType.DARKSIDE) {
         addLog(mkLog('info', '策略=Darkside：跳过字典扫描（darkside 本身不需要密钥；想先试默认密钥请选「自动」）'))
       } else {
-        addLog(mkLog('info', `尝试 ${DEFAULT_KEYS.length} 个默认密钥 (fchk)...`))
+        // 字典 = 设置页里的那一份（可增删、已持久化）；打开「历史密钥」时
+        // 再把卡包里读过的密钥并进去。之前这里直接 import 常量 DEFAULT_KEYS，
+        // 所以设置页加的密钥从一开始就没被用过。
+        const cfg = loadSettings()
+        const dict = [...cfg.keyDict]
+        let fromHistory = 0
+        if (cfg.historyKeys) {
+          try {
+            const dumps = await wallet.getAll()
+            for (const d of dumps) {
+              for (const sk of Object.values(d.keys ?? {})) {
+                for (const k of [sk?.keyA, sk?.keyB]) {
+                  if (typeof k !== 'string') continue
+                  const v = k.trim().toLowerCase()
+                  if (!isHexKey(v) || dict.includes(v)) continue
+                  dict.push(v)
+                  fromHistory++
+                }
+              }
+            }
+          } catch {
+            // 卡包读不出来不影响默认字典
+          }
+        }
+        addLog(mkLog('info', `字典 ${dict.length} 把（设置 ${cfg.keyDict.length}${cfg.historyKeys ? ` + 卡包历史 ${fromHistory}` : '，历史密钥未启用'}）`))
         setInProgress(new Set(sectors))
-        fchkResult = await device.checkAllKeys(sectors, DEFAULT_KEYS)
+        fchkResult = await device.checkAllKeys(sectors, dict)
 
         let foundCount = 0
         for (const s of sectors) {
@@ -104,6 +131,7 @@ export function KeyCrackPage() {
         setInProgress(new Set())
 
         addLog(mkLog('success', `字典攻击: 找到 ${foundCount}/${tagInfo.sectorCount * 2} 个密钥`))
+        beep(foundCount > 0 ? 'ok' : 'fail')
 
         const allFound = sectors.every(s => fchkResult[s].keyA && fchkResult[s].keyB)
         if (allFound) {
@@ -215,6 +243,7 @@ export function KeyCrackPage() {
             if (result.keys.length > 0) {
               const recovered = result.keys[0]
               addLog(mkLog('success', `Darkside 恢复密钥: ${recovered} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
+              beep('ok')
 
               // 先认证一次再往下走。darkside 的结论是数学推导，但接下来的 nested
               // 完全依赖它；花一次认证换「31 个扇区不会全部白跑」很值。
@@ -283,6 +312,7 @@ export function KeyCrackPage() {
                 addLog(mkLog('warn', 'darkside 是唯一不需要已知密钥的 M1 攻击；它被设备拒绝，而当前 0 把密钥'))
                 addLog(mkLog('warn', 'Nested / StaticNested / Hardnested 都要求先有一把能认证的密钥，所以这条路也走不了'))
                 addLog(mkLog('info', '结论：这张卡在本设备上无解。换 PM3 也一样 —— 不是工具差，是缺一个入口密钥'))
+                beep('fail')
               }
             } else {
               // 0x82 的载荷是块号（小程序 te() 传的是 n.block），block 15 → 扇区 3。

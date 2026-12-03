@@ -2,6 +2,8 @@ import { createContext, useContext, useState, useCallback, useRef, useEffect } f
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
 import { BleConnection } from '@/lib/ble/connection'
+import { beep } from '@/lib/feedback'
+import { loadSettings } from '@/lib/settings'
 import { NfcDevice } from '@/lib/ble/device'
 import type { TagInfo } from '@/lib/types'
 
@@ -64,11 +66,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       setFirmwareVersion(nfc.firmwareVersion)
       setDeviceName(nfc.deviceName || ble.deviceName)
 
-      try {
-        const tag = await nfc.scanTag()
-        setTagInfo(tag)
-      } catch {
-        // no tag on reader
+      // 「连接后自动读卡」开关之前没有任何实现 —— 这里原本无条件扫描。
+      if (loadSettings().autoRead) {
+        try {
+          const tag = await nfc.scanTag()
+          setTagInfo(tag)
+          beep('ok')
+        } catch {
+          // no tag on reader
+        }
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Connection failed'
@@ -101,9 +107,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     try {
       const tag = await nfc.scanTag()
       setTagInfo(tag)
+      beep('ok')
       return tag
     } catch {
       setTagInfo(null)
+      beep('fail')
       return null
     }
   }, [])
