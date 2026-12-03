@@ -16,6 +16,7 @@ import {
   parseStaticNestedNt, parseRF08s,
 } from '@/lib/protocol/parser'
 import { STATUS, statusName } from '@/lib/protocol/commands'
+import { blocksInSector, sectorToBlock } from '@/lib/protocol/mifare'
 
 const attackOptions = [
   { value: 'auto', label: '自动' },
@@ -90,6 +91,54 @@ export function KeyCrackPage() {
       // 全灭，32 扇区 × N 把钥匙只是白等，日志里那句「找到 0/32」还会让人以为
       // 策略根本没生效。
       let fchkResult: KeyMap = initKeyMap(tagInfo.sectorCount)
+
+      // ── 先探 Gen1a ────────────────────────────────────────────────
+      // 魔术卡（UID 可写）有后门：不需要任何密钥就能读整卡。一条命令就能定性，
+      // 而且每个扇区 trailer 里就写着 KeyA/KeyB —— 读出来就等于"破解完成"，
+      // 后面的 fchk / darkside / nested 全都白跑。
+      //
+      // 这一步必须放在最前面：之前它不存在，所以一张 Gen1a 卡会被一路判成
+      // "新型全加密卡 → 无解"，而它其实是全场最好读的一张。
+      try {
+        if (await device.detectGen1a()) {
+          addLog(mkLog('success', '检测到 Gen1a 魔术卡（UID 可写 / 有后门）：读写不需要密钥'))
+          const total = tagInfo.sectorCount
+          for (let s = 0; s < total; s++) {
+            if (abortRef.current) break
+            setInProgress(new Set([s]))
+            const trailer = sectorToBlock(s) + blocksInSector(s) - 1
+            try {
+              const raw = (await device.gen1aReadBlock(trailer)).toLowerCase()
+              if (raw.length !== 32) {
+                addLog(mkLog('warn', `S${s.toString().padStart(2, '0')} trailer 返回 ${raw.length} 字符，跳过（${raw.slice(0, 40)}）`))
+                continue
+              }
+              const ka = raw.slice(0, 12)
+              const kb = raw.slice(20, 32)
+              if (ka !== '000000000000') fchkResult[s].keyA = ka
+              if (kb !== '000000000000') fchkResult[s].keyB = kb
+            } catch {
+              // 单个扇区读不出来不影响其他扇区
+            }
+          }
+          setInProgress(new Set())
+          setKeyMap({ ...fchkResult })
+
+          const got = sectors.filter(x => fchkResult[x].keyA || fchkResult[x].keyB).length
+          addLog(mkLog('success', `从 trailer 直接读出 ${got}/${total} 个扇区的密钥（没有做任何破解）`))
+          const sample = fchkResult[sectors.find(x => fchkResult[x].keyA) ?? 0]?.keyA
+          if (sample) {
+            addLog(mkLog('info', `KeyA 示例: ${sample} —— 加到设置里的字典，普通通道也能直接读写`))
+          }
+          beep('ok')
+          setRunning(false)
+          addLog(mkLog('info', '攻击阶段完成'))
+          return
+        }
+      } catch {
+        // 探测失败（老固件/卡片不响应）就当不是魔术卡，继续常规流程
+      }
+
       if (strategy === AttackType.DARKSIDE) {
         addLog(mkLog('info', '策略=Darkside：跳过字典扫描（darkside 本身不需要密钥；想先试默认密钥请选「自动」）'))
       } else {

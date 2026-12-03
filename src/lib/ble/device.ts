@@ -2,7 +2,7 @@ import { BleConnection } from './connection'
 import {
   cmd14aScan, cmdGetATS, cmdGetFirmwareVersion, cmdGetFactoryOTP,
   cmdGetDeviceName, cmdSizeCheck,
-  cmdMf1ReadBlock, cmdMf1WriteBlock, cmdMf1WriteSector,
+  cmdMf1ReadBlock, cmdMf1WriteBlock, cmdGen1aDetect, cmdMf1WriteSector,
   cmdFCheckOneSector, cmdFCheckAllSectors,
   cmdNestedDistDetect, cmdNestedNtCollect,
   cmdStaticNestedNtCollect, cmdDarksideRecovery,
@@ -404,6 +404,12 @@ export class NfcDevice {
   }
 
   // === Gen1A (UID magic card) ===
+
+  /** 0x55：是不是 Gen1a 魔术卡（有后门，读写不需要密钥） */
+  async detectGen1a(): Promise<boolean> {
+    const resp = await this.ble.sendCommand(cmdGen1aDetect(), 3000)
+    return resp.status === STATUS.HF_TAG_OK
+  }
 
   async unlockGen1a(): Promise<boolean> {
     const resp = await this.ble.sendCommand(cmdUnlockGen1a(), 2000)

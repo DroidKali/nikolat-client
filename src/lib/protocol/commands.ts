@@ -350,6 +350,10 @@ export function cmdReadKeyBByKeyA(
   return { cmd: CMD.READ_SOME_KEYB, data }
 }
 
+export function cmdGen1aDetect(): { cmd: number; data: null } {
+  return { cmd: CMD.GEN1A_DETECT, data: null }
+}
+
 export function cmdRF08sCheck(): { cmd: number; data: null } {
   return { cmd: CMD.RF08S_CHECK, data: null }
 }
