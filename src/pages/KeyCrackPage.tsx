@@ -8,8 +8,7 @@ import { AttackType, TagType } from '@/lib/types'
 import type { KeyMap, DarksideData, NestedData, StaticNestedData } from '@/lib/types'
 import { CryptoSolver } from '@/lib/crypto'
 import { beep } from '@/lib/feedback'
-import { isHexKey, loadSettings } from '@/lib/settings'
-import { wallet } from '@/lib/wallet/store'
+import { buildKeyDict } from '@/lib/keydict'
 import { hex2bytes, bytes2hex } from '@/lib/hex'
 import {
   parseDarkside, parseNestedDist, parseNestedNt,
@@ -145,28 +144,9 @@ export function KeyCrackPage() {
         // 字典 = 设置页里的那一份（可增删、已持久化）；打开「历史密钥」时
         // 再把卡包里读过的密钥并进去。之前这里直接 import 常量 DEFAULT_KEYS，
         // 所以设置页加的密钥从一开始就没被用过。
-        const cfg = loadSettings()
-        const dict = [...cfg.keyDict]
-        let fromHistory = 0
-        if (cfg.historyKeys) {
-          try {
-            const dumps = await wallet.getAll()
-            for (const d of dumps) {
-              for (const sk of Object.values(d.keys ?? {})) {
-                for (const k of [sk?.keyA, sk?.keyB]) {
-                  if (typeof k !== 'string') continue
-                  const v = k.trim().toLowerCase()
-                  if (!isHexKey(v) || dict.includes(v)) continue
-                  dict.push(v)
-                  fromHistory++
-                }
-              }
-            }
-          } catch {
-            // 卡包读不出来不影响默认字典
-          }
-        }
-        addLog(mkLog('info', `字典 ${dict.length} 把（设置 ${cfg.keyDict.length}${cfg.historyKeys ? ` + 卡包历史 ${fromHistory}` : '，历史密钥未启用'}）`))
+        const kd = await buildKeyDict()
+        const dict = kd.dict
+        addLog(mkLog('info', `字典 ${dict.length} 把（设置 ${kd.fromSettings}${kd.historyEnabled ? ` + 卡包历史 ${kd.fromHistory}` : '，历史密钥未启用'}）`))
         setInProgress(new Set(sectors))
         fchkResult = await device.checkAllKeys(sectors, dict)
 

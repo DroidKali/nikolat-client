@@ -3,9 +3,11 @@ import { Download, Play, CreditCard, Save } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
 import { useDevice } from '@/lib/hooks/useDevice'
 import { wallet } from '@/lib/wallet/store'
-import { DEFAULT_KEYS, TagType } from '@/lib/types'
+import { TagType } from '@/lib/types'
 import type { KeyMap, CardDump } from '@/lib/types'
 import { hex2bytes } from '@/lib/hex'
+import { buildKeyDict } from '@/lib/keydict'
+import { blocksInSector, sectorToBlock } from '@/lib/protocol/mifare'
 
 const tagTypeNames: Record<TagType, string> = {
   [TagType.UNKNOWN]: '未知',
@@ -36,34 +38,84 @@ export function ReadCardPage() {
     setError(null)
 
     try {
-      const sectors = Array.from({ length: tagInfo.sectorCount }, (_, i) => i)
-      const keyMap = await device.checkAllKeys(sectors, DEFAULT_KEYS)
-      setKeys(keyMap)
+      const sc = tagInfo.sectorCount
+      const sectors = Array.from({ length: sc }, (_, i) => i)
+
+      // 字典来自设置页（可增删、已持久化）。之前这里用的是常量 DEFAULT_KEYS，
+      // 所以在设置里加多少把都没用 —— 「加上了还是读不到」就是这么来的。
+      const { dict, fromSettings, fromHistory, historyEnabled } = await buildKeyDict()
+      const keyMap = await device.checkAllKeys(sectors, dict)
+      const anyKey = sectors.some(s => keyMap[s]?.keyA || keyMap[s]?.keyB)
+
+      // 一个扇区都认证不上时试 0x55：Gen1a 魔术卡有后门，整卡直读，不要密钥。
+      let gen1a = false
+      if (!anyKey) {
+        try { gen1a = await device.detectGen1a() } catch { gen1a = false }
+      }
 
       const sectorData: string[][] = []
-      for (let s = 0; s < tagInfo.sectorCount; s++) {
-        setProgress(Math.round(((s + 1) / tagInfo.sectorCount) * 100))
-        const sk = keyMap[s]
-        if (!sk?.keyA && !sk?.keyB) {
-          sectorData[s] = []
-          continue
-        }
-        try {
-          const blocks = await device.readSector(s, sk.keyA, sk.keyB)
-          // Patch trailer: device returns Key A as zeros, fill in real keys
-          const trailerIdx = blocks.length - 1
-          if (blocks[trailerIdx]) {
-            let trailer = blocks[trailerIdx]
-            const accessBits = trailer.substring(12, 20) // bytes 6-9
-            const realKeyA = sk.keyA ?? '000000000000'
-            const realKeyB = sk.keyB ?? trailer.substring(20, 32)
-            blocks[trailerIdx] = realKeyA + accessBits + realKeyB
+
+      if (gen1a) {
+        for (let s = 0; s < sc; s++) {
+          setProgress(Math.round(((s + 1) / sc) * 100))
+          const base = sectorToBlock(s)
+          const n = blocksInSector(s)
+          const blocks: string[] = []
+          for (let b = 0; b < n; b++) {
+            try {
+              blocks.push((await device.gen1aReadBlock(base + b)).toLowerCase())
+            } catch {
+              blocks.push('')
+            }
+          }
+          // trailer 里就写着 KeyA / KeyB，顺手填进 keyMap，后面保存/写卡能直接用
+          const trailer = blocks[n - 1]
+          if (trailer && trailer.length === 32) {
+            const ka = trailer.slice(0, 12)
+            const kb = trailer.slice(20, 32)
+            keyMap[s] = {
+              keyA: ka === '000000000000' ? null : ka,
+              keyB: kb === '000000000000' ? null : kb,
+            }
           }
           sectorData[s] = blocks
-        } catch {
-          sectorData[s] = []
+        }
+        setKeys({ ...keyMap })
+      } else {
+        if (!anyKey) {
+          throw new Error(
+            `试了 ${dict.length} 把密钥（设置 ${fromSettings}`
+            + `${historyEnabled ? ` + 卡包历史 ${fromHistory}` : ''}），`
+            + '没有任何扇区认证通过，而且这张卡不是 Gen1a 魔术卡。'
+            + '请把这张卡的真实密钥加进设置，或先去「破解」页跑一次。',
+          )
+        }
+        setKeys(keyMap)
+        for (let s = 0; s < sc; s++) {
+          setProgress(Math.round(((s + 1) / sc) * 100))
+          const sk = keyMap[s]
+          if (!sk?.keyA && !sk?.keyB) {
+            sectorData[s] = []
+            continue
+          }
+          try {
+            const blocks = await device.readSector(s, sk.keyA, sk.keyB)
+            // trailer 里的 KeyA 设备可能返回全 0，用认证时的真实值补上
+            const trailerIdx = blocks.length - 1
+            if (blocks[trailerIdx]) {
+              const trailer = blocks[trailerIdx]
+              const accessBits = trailer.substring(12, 20)
+              const realKeyA = sk.keyA ?? '000000000000'
+              const realKeyB = sk.keyB ?? trailer.substring(20, 32)
+              blocks[trailerIdx] = realKeyA + accessBits + realKeyB
+            }
+            sectorData[s] = blocks
+          } catch {
+            sectorData[s] = []
+          }
         }
       }
+
       setData(sectorData)
     } catch (e) {
       setError(e instanceof Error ? e.message : '读取失败')
