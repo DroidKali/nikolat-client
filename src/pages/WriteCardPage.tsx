@@ -38,6 +38,16 @@ export function WriteCardPage() {
   const [fileName, setFileName] = useState('')
   /** 普通通道是否顺带写 trailer（密钥 + 访问位）。默认关，写错会锁卡。 */
   const [writeTrailer, setWriteTrailer] = useState(false)
+  /**
+   * 写卡时的认证凭证：目标卡**当前**的密钥。
+   *
+   * 这是最容易搞混的一点：转储 trailer 里的 KeyA/KeyB 是「要写进去的内容」，
+   * 不是「拿什么去认证」。新卡出厂密钥是 ffffffffffff，拿转储里的密钥去认证
+   * 必然返回 0x6 MF_ERRAUTH。
+   *
+   * 留空则退回用转储里的密钥（适合目标卡和源卡密钥相同的情况）。
+   */
+  const [targetKey, setTargetKey] = useState('ffffffffffff')
   const fileRef = useRef<HTMLInputElement>(null)
 
   // 之前这里是 `useState(() => { loadDumps() })` —— useState 的初始化函数是给
@@ -213,16 +223,30 @@ export function WriteCardPage() {
   const totalWrites = writePlan.length + (writeTrailer ? trailerPlan.length : 0)
 
   /**
-   * 写一个块：KeyA 优先，失败自动换 KeyB。
-   * 很多卡 KeyA 被设成不可读、或访问位只允许 KeyB 写，只用一把钥匙会不明不白地失败。
+   * 写一个块。候选密钥按顺序试，去重后逐个 attempt：
+   *   1. 用户指定的目标卡密钥（默认全 F，也就是新卡的出厂密钥）
+   *   2. 转储该扇区 trailer 里的 KeyA
+   *   3. 转储该扇区 trailer 里的 KeyB
+   *
+   * 第 1 项是必须的：拿转储里的密钥去认证一张新卡，结果永远是 0x6 MF_ERRAUTH。
    */
   async function writeOne(
     dev: NfcDevice,
     op: WriteOp,
+    userKey: string | null,
   ): Promise<{ keyType: KeyType; key: string }> {
-    const candidates: { keyType: KeyType; key: string }[] = []
-    if (op.keyA) candidates.push({ keyType: 'A', key: op.keyA })
-    if (op.keyB) candidates.push({ keyType: 'B', key: op.keyB })
+    const raw: { keyType: KeyType; key: string }[] = []
+    if (userKey) raw.push({ keyType: 'A', key: userKey })
+    if (op.keyA) raw.push({ keyType: 'A', key: op.keyA })
+    if (op.keyB) raw.push({ keyType: 'B', key: op.keyB })
+
+    // 同一个密钥不重复试：KeyA 和 KeyB 相同的时候试两次纯属浪费一次 BLE 往返
+    const seen = new Set<string>()
+    const candidates = raw.filter((c) => {
+      if (seen.has(c.key)) return false
+      seen.add(c.key)
+      return true
+    })
 
     let lastErr: unknown
     for (const c of candidates) {
@@ -234,7 +258,7 @@ export function WriteCardPage() {
       }
     }
     const why = lastErr instanceof Error ? `：${lastErr.message}` : ''
-    throw new Error(`block ${op.block} 写入失败（KeyA / KeyB 都试过了）${why}`)
+    throw new Error(`block ${op.block} 写入失败（试过 ${candidates.length} 把钥匙）${why}`)
   }
 
   /**
@@ -331,11 +355,19 @@ export function WriteCardPage() {
       }
 
       const dev = device
+
+      // 认证凭证：目标卡当前的密钥。留空则用转储里的。
+      const tk = targetKey.trim().toLowerCase()
+      if (tk && !/^[0-9a-f]{12}$/.test(tk)) {
+        throw new Error('目标卡密钥必须是 12 位十六进制（例如 ffffffffffff），或者留空')
+      }
+      const userKey = tk || null
+
       const used: { keyType: KeyType; key: string }[] = []
 
       // 第一批：数据块
       for (let i = 0; i < writePlan.length; i++) {
-        used.push(await writeOne(dev, writePlan[i]))
+        used.push(await writeOne(dev, writePlan[i], userKey))
         setProgress(Math.round(((i + 1) / writePlan.length) * 70))
       }
 
@@ -363,7 +395,7 @@ export function WriteCardPage() {
       if (writeTrailer && trailerPlan.length > 0) {
         setStatus('writing')
         for (let i = 0; i < trailerPlan.length; i++) {
-          await writeOne(dev, trailerPlan[i])
+          await writeOne(dev, trailerPlan[i], userKey)
           setProgress(95 + Math.round(((i + 1) / trailerPlan.length) * 5))
         }
       }
@@ -373,7 +405,7 @@ export function WriteCardPage() {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, writePlan, trailerPlan, writeTrailer, rawOps, source, selectedDump, activeDump])
+  }, [device, channel, lfMode, lfId, lfTarget, writePlan, trailerPlan, writeTrailer, targetKey, rawOps, source, selectedDump, activeDump])
 
   // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
   // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，
@@ -470,17 +502,32 @@ export function WriteCardPage() {
           {channel === 'normal' && (
             <div className="space-y-2">
               <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                普通通道用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块。当前覆盖{' '}
-                <b>{coveredSectors}</b> 个扇区、<b>{totalWrites}</b> 块，写完会逐块读回校验。
+                普通通道用下面这串「目标卡密钥」认证后写数据块 —— 转储 trailer 里的 KeyA / KeyB
+                是要写进去的<b>内容</b>，不是认证凭证。当前覆盖 <b>{coveredSectors}</b> 个扇区、
+                <b>{totalWrites}</b> 块，写完会逐块读回校验。
                 {activeDump && coveredSectors < activeDump.sectorCount && (
                   <span className="text-[var(--warning)]">
                     {' '}另有 {activeDump.sectorCount - coveredSectors} 个扇区没有可用密钥，会被跳过。
                   </span>
                 )}
                 <br />
-                密钥来源：卡包用读取时的密钥，导入文件 / 手动粘贴从 trailer 解析。
                 0 扇区第 0 块（UID）不写，改 UID 请用 Gen2 / GDM 通道。
               </p>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-[var(--text-muted)]">目标卡密钥</span>
+                <input
+                  value={targetKey}
+                  onChange={(e) => setTargetKey(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 12))}
+                  placeholder="ffffffffffff"
+                  maxLength={12}
+                  spellCheck={false}
+                  className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-xs font-mono w-32 text-[var(--text)] placeholder-[var(--text-muted)] outline-none focus:border-[var(--primary)]/50"
+                />
+                <span className="text-xs text-[var(--text-muted)]">
+                  认证<b>目标卡</b>用这个，新卡一般是全 F。留空则退回用转储里的密钥。
+                </span>
+              </div>
 
               <label className="flex items-start gap-2 cursor-pointer">
                 <input
