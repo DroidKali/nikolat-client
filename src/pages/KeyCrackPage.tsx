@@ -10,7 +10,7 @@ import { CryptoSolver } from '@/lib/crypto'
 import { hex2bytes, bytes2hex } from '@/lib/hex'
 import {
   parseDarkside, parseNestedDist, parseNestedNt,
-  parseStaticNestedNt,
+  parseStaticNestedNt, parseRF08s,
 } from '@/lib/protocol/parser'
 import { STATUS, statusName } from '@/lib/protocol/commands'
 
@@ -24,6 +24,16 @@ const attackOptions = [
 
 function mkLog(level: LogEntry['level'], message: string): LogEntry {
   return { time: Date.now(), level, message }
+}
+
+/** 浏览器里直接下载一份 JSON（不需要后端） */
+function saveJson(filename: string, obj: unknown) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
 function initKeyMap(sectorCount: number): KeyMap {
@@ -222,7 +232,62 @@ export function KeyCrackPage() {
           }
 
           if (unsupported) {
-            addLog(mkLog('info', '这张卡需要：已知任一扇区密钥走 Nested，或 Hardnested（本工具尚未实现）'))
+            // 别急着写「无解」。设备说这张卡不吃 darkside，但 FM11RF08S 也属于
+            // 「新型全加密卡」，而它有一条完全不同的路：0x83 判型 + 0x82 采 22 字节
+            // → 本地 2x1NT 算密钥，全程不碰厂商云端。
+            const fw = device.firmwareCode ?? 0
+            addLog(mkLog('info', `探测卡型（0x83 RF08S 检测，固件 ${device.firmwareVersion ?? '?'}，需要 ≥1.9）...`))
+            let isRf08s = false
+            try {
+              const chk = await device.checkRF08s()
+              isRf08s = chk.status === STATUS.HF_TAG_OK
+              addLog(mkLog(
+                isRf08s ? 'success' : 'info',
+                `RF08S 检测: ${statusName(chk.status)}${isRf08s ? ' → 是 FM11RF08S' : ' → 不是 FM11RF08S'}`,
+              ))
+            } catch (e) {
+              addLog(mkLog('warn', `RF08S 检测失败: ${e instanceof Error ? e.message : '未知错误'}`))
+            }
+
+            if (!isRf08s) {
+              // 0x83 是 1.9 才有的命令，老固件会返回错误状态。那种情况下
+              // 「不是 RF08S」只是「问不出来」，不能当成结论。
+              if (fw < 265) {
+                addLog(mkLog('warn', '固件低于 1.9 不支持 0x83 判型，上面的「不是 RF08S」不作数'))
+              }
+              addLog(mkLog('info', '不是 FM11RF08S：darkside 与三代路径都不适用'))
+              addLog(mkLog('info', '剩下的路只有 Hardnested（需要 bitflip 表，本工具未实现），或先拿到任一把已知密钥'))
+            } else {
+              // 0x82 的载荷是块号（小程序 te() 传的是 n.block），block 15 → 扇区 3。
+              // 采到的是 uid(4) + A{nt,nt_enc,par} + B{nt,nt_enc,par} 共 22 字节。
+              addLog(mkLog('info', '采集 2x1NT（0x82, block 15）...'))
+              try {
+                const r = await device.collectRF08sNonces(15)
+                if (!r.data || r.data.length < 22) {
+                  const raw = r.data ? bytes2hex(r.data.slice(0, 40)) : '（空）'
+                  addLog(mkLog('warn', `0x82 采集失败: ${statusName(r.status)}，返回 ${r.data?.length ?? 0} 字节 ${raw}`))
+                } else {
+                  const p = parseRF08s(r.data)
+                  const h32 = (v: number) => (v >>> 0).toString(16).padStart(8, '0')
+                  const h8 = (v: number) => (v & 0xff).toString(16).padStart(2, '0')
+                  const task = {
+                    uid: h32(p.uid),
+                    keyA: true,
+                    block: 15,
+                    cores: {
+                      typeA: { nt: h32(p.typeA.nt), nt_enc: h32(p.typeA.ntEnc), par: h8(p.typeA.par) },
+                      typeB: { nt: h32(p.typeB.nt), nt_enc: h32(p.typeB.ntEnc), par: h8(p.typeB.par) },
+                    },
+                  }
+                  addLog(mkLog('success', `采集完成 uid=${task.uid} A:${task.cores.typeA.nt}/${task.cores.typeA.nt_enc}/${task.cores.typeA.par} B:${task.cores.typeB.nt}/${task.cores.typeB.nt_enc}/${task.cores.typeB.par}`))
+                  saveJson(`rf08s_${task.uid}.json`, task)
+                  addLog(mkLog('info', '已导出 JSON。本地算：python crack/bridge.py rf08s_<uid>.json'))
+                  addLog(mkLog('info', '这一步不依赖厂商云端：2x1NT 的数学在 /opt/mfc 里跑'))
+                }
+              } catch (e) {
+                addLog(mkLog('warn', `0x82 采集异常: ${e instanceof Error ? e.message : '未知错误'}`))
+              }
+            }
           }
         } catch (e) {
           addLog(mkLog('error', `Darkside 失败: ${e instanceof Error ? e.message : '未知错误'}`))
