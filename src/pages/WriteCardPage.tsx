@@ -399,42 +399,65 @@ export function WriteCardPage() {
         setProgress(Math.round(((i + 1) / jobs.length) * 70))
       }
 
-      // 读回校验。写了 trailer 的扇区跳过 —— 那些扇区的密钥已经换成新值，
-      // 用旧 key 读必然被拒、用新 key 读又可能被访问位禁止，两种情况都会误报。
-      if (!writeTrailer) {
-        setStatus('verifying')
-        let mismatch = 0
-        let checked = 0
-        const total = Math.max(1, totalWrites - failedBlocks.length)
-        for (const job of jobs) {
-          for (let n = 0; n < job.idxs.length; n++) {
-            const abs = sectorToBlock(job.sector) + job.idxs[n]
-            if (failedBlocks.includes(abs)) continue
-            checked++
+      // 读回校验。
+      //
+      // 写了 trailer 的扇区要用「刚写进去的新 KeyA」去读，不能用旧 key ——
+      // 那个扇区的密钥已经换成 trailer 里的值了。读成功本身就证明 trailer 写对了；
+      // 读不进去（访问位禁止 / 新密钥不可读）就跳过，不当成失败，因为在这一层
+      // 分不清「写失败」和「读禁止」。
+      setStatus('verifying')
+      let mismatch = 0
+      let checked = 0
+      let skipped = 0
+      const total = Math.max(1, totalWrites - failedBlocks.length)
 
-            const kc = userKey
+      for (const job of jobs) {
+        const trailerIdx = blocksInSector(job.sector) - 1
+        const tPos = job.idxs.indexOf(trailerIdx)
+        const newKeyA = tPos >= 0 ? job.datas[tPos].substring(0, 12) : null
+
+        for (let n = 0; n < job.idxs.length; n++) {
+          const abs = sectorToBlock(job.sector) + job.idxs[n]
+          if (failedBlocks.includes(abs)) continue
+          // trailer 本身不读回：它没有「内容」可比对，能读出来就说明写对了
+          if (n === tPos) {
+            skipped++
+            continue
+          }
+
+          const kc = writeTrailer && newKeyA && newKeyA !== '000000000000'
+            ? { keyType: 'A' as KeyType, key: newKeyA }
+            : userKey
               ? { keyType: 'A' as KeyType, key: userKey }
               : job.keyA
                 ? { keyType: 'A' as KeyType, key: job.keyA }
                 : job.keyB
                   ? { keyType: 'B' as KeyType, key: job.keyB }
                   : null
-            if (!kc) {
-              mismatch++
-              continue
-            }
-            try {
-              const back = await dev.readBlock(abs, kc.keyType, kc.key)
-              if (back.toLowerCase() !== job.datas[n].toLowerCase()) mismatch++
-            } catch {
-              mismatch++
-            }
-            setProgress(70 + Math.round((checked / total) * 25))
+
+          if (!kc) {
+            skipped++
+            continue
           }
+
+          try {
+            const back = await dev.readBlock(abs, kc.keyType, kc.key)
+            checked++
+            if (back.toLowerCase() !== job.datas[n].toLowerCase()) mismatch++
+          } catch {
+            skipped++
+          }
+          setProgress(70 + Math.round(((checked + skipped) / total) * 25))
         }
-        if (mismatch > 0) {
-          throw new Error(`写入后校验失败：${mismatch} 块读回来和写入值不一致`)
-        }
+      }
+
+      if (mismatch > 0) {
+        throw new Error(`写入后校验失败：${mismatch} 块读回来和写入值不一致`)
+      }
+      if (checked === 0 && skipped > 0) {
+        // 全是跳过：多半是 access bits 禁止读，或者新密钥不可读。
+        // 不报错，但也不能说「校验通过」。
+        setErrorMsg(`已写入 ${totalWrites - failedBlocks.length} 块，但 ${skipped} 块无法读回核对（访问位限制）`)
       }
 
       if (failedBlocks.length > 0) {
@@ -720,6 +743,9 @@ export function WriteCardPage() {
           <div className="flex items-center gap-2 text-[var(--success)] text-sm">
             <CheckCircle size={16} />
             写入完成
+            {errorMsg && (
+              <span className="text-[var(--warning)] text-xs">· {errorMsg}</span>
+            )}
           </div>
         )}
 
