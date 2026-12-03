@@ -2,7 +2,7 @@ import { BleConnection } from './connection'
 import {
   cmd14aScan, cmdGetATS, cmdGetFirmwareVersion, cmdGetFactoryOTP,
   cmdGetDeviceName, cmdSizeCheck,
-  cmdMf1ReadBlock, cmdMf1WriteBlock,
+  cmdMf1ReadBlock, cmdMf1WriteBlock, cmdMf1WriteSector,
   cmdFCheckOneSector, cmdFCheckAllSectors,
   cmdNestedDistDetect, cmdNestedNtCollect,
   cmdStaticNestedNtCollect, cmdDarksideRecovery,
@@ -153,6 +153,46 @@ export class NfcDevice {
     if (resp.status !== STATUS.HF_TAG_OK) {
       throw new Error(`Write block ${block} failed: 0x${resp.status.toString(16)}`)
     }
+  }
+
+  /**
+   * 批量写一个扇区的若干块（0x47），一次最多 16 块。
+   *
+   * 返回「扇区内块索引 → 是否写入成功」。应答 data 是位图，bit=1 表示成功 ——
+   * 注意这和读扇区不同，读的 data 是块内容。
+   *
+   * 认证失败（0x6 MF_ERRAUTH）会走 throw；部分块写失败不会，看返回值。
+   */
+  async writeSector(
+    sector: number, keyType: KeyType, key: string,
+    blockIdxs: number[], datas: string[],
+  ): Promise<Record<number, boolean>> {
+    if (blockIdxs.length !== datas.length) {
+      throw new Error(`块索引 ${blockIdxs.length} 个、数据 ${datas.length} 组，数量不一致`)
+    }
+    if (blockIdxs.length === 0) return {}
+    if (blockIdxs.length > 16) {
+      throw new Error(`一次最多写 16 块，收到 ${blockIdxs.length}`)
+    }
+
+    const kt = keyType === 'A' ? KEY_TYPE_A : KEY_TYPE_B
+    const resp = await this.ble.sendCommand(
+      cmdMf1WriteSector(
+        sectorToBlock(sector), kt, hex2bytes(key),
+        blockIdxs, datas.map((d) => hex2bytes(d)),
+      ),
+      5000,
+    )
+    if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
+      throw new Error(`Write sector ${sector} failed: 0x${resp.status.toString(16)}`)
+    }
+
+    const result: Record<number, boolean> = {}
+    for (let b = 0; b < blocksInSector(sector); b++) {
+      const byte = resp.data[b >> 3] ?? 0
+      result[b] = ((byte >> (b & 7)) & 1) === 1
+    }
+    return result
   }
 
   async readSector(

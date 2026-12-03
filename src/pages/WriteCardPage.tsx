@@ -6,19 +6,24 @@ import type { NfcDevice } from '@/lib/ble/device'
 import { wallet } from '@/lib/wallet/store'
 import type { CardDump, KeyMap, KeyType } from '@/lib/types'
 import { bytes2hex } from '@/lib/hex'
-import { sectorToBlock, blocksInSector, blockToSector } from '@/lib/protocol/mifare'
+import { sectorToBlock, blocksInSector } from '@/lib/protocol/mifare'
 
 type WriteChannel = 'normal' | 'gen1a' | 'gen2'
 type DataSource = 'wallet' | 'manual' | 'file'
 type WriteStatus = 'idle' | 'writing' | 'verifying' | 'done' | 'error'
 
-/** 普通通道的一次写块操作 */
-interface WriteOp {
-  block: number
-  /** 该扇区的两把钥匙，写的时候 KeyA 优先、失败自动换 KeyB */
+/**
+ * 普通通道的写入单元：一个扇区一批。
+ * 用 0x47 一次写整个扇区，而不是 0x46 一块一块写 —— 64 块从 64 次往返降到 16 次。
+ */
+interface SectorJob {
+  sector: number
+  /** 该扇区的两把钥匙，写的时候按 targetKey → KeyA → KeyB 顺序试 */
   keyA: string | null
   keyB: string | null
-  data: string
+  /** 扇区内块索引（0..15），与 datas 一一对应 */
+  idxs: number[]
+  datas: string[]
 }
 
 export function WriteCardPage() {
@@ -36,8 +41,13 @@ export function WriteCardPage() {
   const [lfTarget, setLfTarget] = useState<'t5577' | '8265'>('t5577')
   const [fileBlocks, setFileBlocks] = useState<string[]>([])
   const [fileName, setFileName] = useState('')
-  /** 普通通道是否顺带写 trailer（密钥 + 访问位）。默认关，写错会锁卡。 */
-  const [writeTrailer, setWriteTrailer] = useState(false)
+  /**
+   * 是否同时写 trailer（密钥 + 访问位）。
+   *
+   * 默认开 —— 和原小程序一致，它本来就是个完整克隆工具：不写 trailer，新卡的
+   * 密钥还是出厂默认，没法替代原卡。风险是访问位写错会永久锁卡，所以显式列出来。
+   */
+  const [writeTrailer, setWriteTrailer] = useState(true)
   /**
    * 写卡时的认证凭证：目标卡**当前**的密钥。
    *
@@ -179,48 +189,47 @@ export function WriteCardPage() {
    * trailer 单独放一批、最后统一写：它里面是 KeyA/KeyB 和访问位，写完这个扇区的
    * 密钥就变了，所以必须等该扇区的数据块都落盘之后再动它。
    */
-  const buildPlan = useCallback((): { blocks: WriteOp[]; trailers: WriteOp[] } => {
+  const buildJobs = useCallback((): SectorJob[] => {
     const dump = activeDump
-    const blocks: WriteOp[] = []
-    const trailers: WriteOp[] = []
-    if (!dump?.keys) return { blocks, trailers }
+    if (!dump?.keys) return []
 
+    const jobs: SectorJob[] = []
     for (let s = 0; s < dump.sectorCount; s++) {
       const sk = dump.keys[s]
       if (!sk) continue
       if (!hasUsableKey(sk.keyA) && !hasUsableKey(sk.keyB)) continue
 
-      const base = sectorToBlock(s)
+      const blocks = dump.data[s] ?? []
       const trailerIdx = blocksInSector(s) - 1
-      const sectorBlocks = dump.data[s] ?? []
+      const idxs: number[] = []
+      const datas: string[] = []
 
-      for (let b = 0; b < sectorBlocks.length; b++) {
-        // 0 扇区第 0 块是厂商块（UID / BCC / SAK / ATQA）。普通 M1 卡这一块
-        // 根本不可写，硬写会让整个流程在第一步就失败。改 UID 是 Gen2 / GDM 的事。
+      for (let b = 0; b < blocks.length; b++) {
+        // 0 扇区第 0 块是厂商块（UID / BCC / SAK / ATQA），普通卡写不了。
+        // 原小程序会最后单独试一次、失败也算正常；这里直接不碰，避免整个流程被打断。
         if (s === 0 && b === 0) continue
-        if (!sectorBlocks[b]) continue
-        const op: WriteOp = {
-          block: base + b,
-          keyA: hasUsableKey(sk.keyA) ? sk.keyA : null,
-          keyB: hasUsableKey(sk.keyB) ? sk.keyB : null,
-          data: sectorBlocks[b],
-        }
-        if (b === trailerIdx) trailers.push(op)
-        else blocks.push(op)
+        if (b === trailerIdx && !writeTrailer) continue
+        if (!blocks[b]) continue
+        idxs.push(b)
+        datas.push(blocks[b])
       }
+
+      if (idxs.length === 0) continue
+      jobs.push({ sector: s, keyA: sk.keyA, keyB: sk.keyB, idxs, datas })
     }
-    return { blocks, trailers }
-  }, [activeDump, hasUsableKey])
+    return jobs
+  }, [activeDump, hasUsableKey, writeTrailer])
 
-  const { blocks: writePlan, trailers: trailerPlan } = useMemo(() => buildPlan(), [buildPlan])
+  const jobs = useMemo(() => buildJobs(), [buildJobs])
 
-  /** 有密钥、真的会写的扇区数 —— 用来提示有多少扇区被跳过 */
-  const coveredSectors = useMemo(
-    () => new Set(writePlan.map((op) => blockToSector(op.block))).size,
-    [writePlan],
+  /** 会实际写入的扇区数 / 块数 */
+  const coveredSectors = jobs.length
+  const totalWrites = jobs.reduce((n, j) => n + j.idxs.length, 0)
+  /** 其中有多少是 trailer 块（用于提示文案） */
+  const trailerBlocks = useMemo(
+    () => jobs.reduce((n, j) => n + (j.idxs.includes(blocksInSector(j.sector) - 1) ? 1 : 0), 0),
+    [jobs],
   )
-
-  const totalWrites = writePlan.length + (writeTrailer ? trailerPlan.length : 0)
 
   /**
    * 写一个块。候选密钥按顺序试，去重后逐个 attempt：
@@ -230,17 +239,26 @@ export function WriteCardPage() {
    *
    * 第 1 项是必须的：拿转储里的密钥去认证一张新卡，结果永远是 0x6 MF_ERRAUTH。
    */
-  async function writeOne(
+  /**
+   * 写一个扇区。返回写失败的**绝对块号**列表（空 = 全部成功）。
+   *
+   * 和原小程序同一个套路：先用一把钥匙整批写，把失败的块挑出来，换下一把钥匙
+   * 只重写那几块；整批被拒（0x6 MF_ERRAUTH）则换钥匙重试全部。
+   *
+   * 失败不中断 —— 一个扇区写不进去就继续写下一个，最后统一报告。原来遇到第一
+   * 个失败就抛错，等于「第 3 块坏了，剩下 60 块全不写」。
+   */
+  async function writeSectorJob(
     dev: NfcDevice,
-    op: WriteOp,
+    job: SectorJob,
     userKey: string | null,
-  ): Promise<{ keyType: KeyType; key: string }> {
+  ): Promise<number[]> {
     const raw: { keyType: KeyType; key: string }[] = []
     if (userKey) raw.push({ keyType: 'A', key: userKey })
-    if (op.keyA) raw.push({ keyType: 'A', key: op.keyA })
-    if (op.keyB) raw.push({ keyType: 'B', key: op.keyB })
+    if (job.keyA) raw.push({ keyType: 'A', key: job.keyA })
+    if (job.keyB) raw.push({ keyType: 'B', key: job.keyB })
 
-    // 同一个密钥不重复试：KeyA 和 KeyB 相同的时候试两次纯属浪费一次 BLE 往返
+    // 同一把钥匙不重复试（KeyA 和 KeyB 相同时试两次纯属浪费往返）
     const seen = new Set<string>()
     const candidates = raw.filter((c) => {
       if (seen.has(c.key)) return false
@@ -248,17 +266,27 @@ export function WriteCardPage() {
       return true
     })
 
-    let lastErr: unknown
+    let pending = job.idxs.map((idx, n) => ({ idx, data: job.datas[n] }))
+    let sawError = false
+
     for (const c of candidates) {
+      if (pending.length === 0) break
       try {
-        await dev.writeBlock(op.block, c.keyType, c.key, op.data)
-        return c
-      } catch (e) {
-        lastErr = e
+        const bits = await dev.writeSector(
+          job.sector, c.keyType, c.key,
+          pending.map((p) => p.idx),
+          pending.map((p) => p.data),
+        )
+        pending = pending.filter((p) => !bits[p.idx])
+      } catch {
+        // 整批被拒，换下一把钥匙重试剩余全部
+        sawError = true
       }
     }
-    const why = lastErr instanceof Error ? `：${lastErr.message}` : ''
-    throw new Error(`block ${op.block} 写入失败（试过 ${candidates.length} 把钥匙）${why}`)
+
+    void sawError
+    const base = sectorToBlock(job.sector)
+    return pending.map((p) => base + p.idx)
   }
 
   /**
@@ -344,7 +372,7 @@ export function WriteCardPage() {
       // 普通通道：用每个扇区 trailer 里的 KeyA / KeyB 认证后写数据块。
       // 卡包的 keys 来自读取过程，导入文件/手动粘贴的 keys 从 trailer 里解析，
       // 两条路都走这里。
-      if (writePlan.length === 0) {
+      if (jobs.length === 0) {
         const sectors = activeDump?.sectorCount ?? 0
         throw new Error(
           sectors === 0
@@ -356,56 +384,75 @@ export function WriteCardPage() {
 
       const dev = device
 
-      // 认证凭证：目标卡当前的密钥。留空则用转储里的。
+      // 认证凭证：目标卡当前的密钥。留空则退回用转储里的。
       const tk = targetKey.trim().toLowerCase()
       if (tk && !/^[0-9a-f]{12}$/.test(tk)) {
         throw new Error('目标卡密钥必须是 12 位十六进制（例如 ffffffffffff），或者留空')
       }
       const userKey = tk || null
 
-      const used: { keyType: KeyType; key: string }[] = []
-
-      // 第一批：数据块
-      for (let i = 0; i < writePlan.length; i++) {
-        used.push(await writeOne(dev, writePlan[i], userKey))
-        setProgress(Math.round(((i + 1) / writePlan.length) * 70))
+      // 逐扇区批量写（0x47，一次一个扇区），失败不中断，全部写完再统一报告
+      const failedBlocks: number[] = []
+      for (let i = 0; i < jobs.length; i++) {
+        const bad = await writeSectorJob(dev, jobs[i], userKey)
+        failedBlocks.push(...bad)
+        setProgress(Math.round(((i + 1) / jobs.length) * 70))
       }
 
-      // 校验数据块 —— 必须排在写 trailer 之前。
-      // trailer 一写，这个扇区的 KeyA/KeyB 就变成新值，拿写入时的旧 key 去读会被拒，
-      // 校验会全部误报失败。原来这里是 sleep(500) 假装验证，现在是真的读回来比。
-      setStatus('verifying')
-      let bad = 0
-      for (let i = 0; i < writePlan.length; i++) {
-        const op = writePlan[i]
-        try {
-          const back = await device.readBlock(op.block, used[i].keyType, used[i].key)
-          if (back.toLowerCase() !== op.data.toLowerCase()) bad++
-        } catch {
-          bad++
+      // 读回校验。写了 trailer 的扇区跳过 —— 那些扇区的密钥已经换成新值，
+      // 用旧 key 读必然被拒、用新 key 读又可能被访问位禁止，两种情况都会误报。
+      if (!writeTrailer) {
+        setStatus('verifying')
+        let mismatch = 0
+        let checked = 0
+        const total = Math.max(1, totalWrites - failedBlocks.length)
+        for (const job of jobs) {
+          for (let n = 0; n < job.idxs.length; n++) {
+            const abs = sectorToBlock(job.sector) + job.idxs[n]
+            if (failedBlocks.includes(abs)) continue
+            checked++
+
+            const kc = userKey
+              ? { keyType: 'A' as KeyType, key: userKey }
+              : job.keyA
+                ? { keyType: 'A' as KeyType, key: job.keyA }
+                : job.keyB
+                  ? { keyType: 'B' as KeyType, key: job.keyB }
+                  : null
+            if (!kc) {
+              mismatch++
+              continue
+            }
+            try {
+              const back = await dev.readBlock(abs, kc.keyType, kc.key)
+              if (back.toLowerCase() !== job.datas[n].toLowerCase()) mismatch++
+            } catch {
+              mismatch++
+            }
+            setProgress(70 + Math.round((checked / total) * 25))
+          }
         }
-        setProgress(70 + Math.round(((i + 1) / writePlan.length) * 25))
-      }
-      if (bad > 0) {
-        throw new Error(`写入后校验失败：${bad}/${writePlan.length} 块读回来和写入值不一致`)
-      }
-
-      // 第三批：trailer。放在最后、且不做读回校验 —— 写完之后密钥是新值，
-      // 用新 key 读又可能被访问位禁止（这是合法的），两种情况都会误报。
-      if (writeTrailer && trailerPlan.length > 0) {
-        setStatus('writing')
-        for (let i = 0; i < trailerPlan.length; i++) {
-          await writeOne(dev, trailerPlan[i], userKey)
-          setProgress(95 + Math.round(((i + 1) / trailerPlan.length) * 5))
+        if (mismatch > 0) {
+          throw new Error(`写入后校验失败：${mismatch} 块读回来和写入值不一致`)
         }
       }
 
+      if (failedBlocks.length > 0) {
+        const preview = failedBlocks.slice(0, 8).map((b) => `0x${b.toString(16)}`).join(' ')
+        const more = failedBlocks.length > 8 ? ' …' : ''
+        throw new Error(
+          `${failedBlocks.length} 块写入失败：${preview}${more}。`
+          + '密钥不对或访问位只读都会这样；其余块已经写进去了。',
+        )
+      }
+
+      setProgress(100)
       setStatus('done')
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, writePlan, trailerPlan, writeTrailer, targetKey, rawOps, source, selectedDump, activeDump])
+  }, [device, channel, lfMode, lfId, lfTarget, jobs, totalWrites, writeTrailer, targetKey, rawOps, source, selectedDump, activeDump])
 
   // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
   // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，
@@ -413,7 +460,7 @@ export function WriteCardPage() {
   const canWrite = lfMode
     ? lfId.length === 10
     : channel === 'normal'
-      ? writePlan.length > 0
+      ? jobs.length > 0
       : rawOps.length > 0
 
   const channels: { value: WriteChannel; label: string }[] = [
@@ -504,7 +551,7 @@ export function WriteCardPage() {
               <p className="text-xs leading-relaxed text-[var(--text-muted)]">
                 普通通道用下面这串「目标卡密钥」认证后写数据块 —— 转储 trailer 里的 KeyA / KeyB
                 是要写进去的<b>内容</b>，不是认证凭证。当前覆盖 <b>{coveredSectors}</b> 个扇区、
-                <b>{totalWrites}</b> 块，写完会逐块读回校验。
+                <b>{totalWrites}</b> 块，{writeTrailer ? '写入后不做读回校验' : '写完会逐块读回校验'}。
                 {activeDump && coveredSectors < activeDump.sectorCount && (
                   <span className="text-[var(--warning)]">
                     {' '}另有 {activeDump.sectorCount - coveredSectors} 个扇区没有可用密钥，会被跳过。
@@ -537,9 +584,9 @@ export function WriteCardPage() {
                   className="mt-0.5 accent-[var(--warning)]"
                 />
                 <span className="text-xs leading-relaxed text-[var(--text-muted)]">
-                  同时写入 trailer（KeyA / KeyB / 访问位），{trailerPlan.length} 块
+                  同时写入 trailer（KeyA / KeyB / 访问位），{trailerBlocks} 块
                   <span className="text-[var(--warning)]">
-                    {' '}—— 访问位写错会让卡片永久锁死，这部分不做读回校验。
+                    {' '}—— 访问位写错会让卡片永久锁死；写了 trailer 就不做读回校验（密钥已变）。
                   </span>
                   <br />
                   不开这个开关，新卡的密钥仍是出厂默认，不能直接替代原卡。

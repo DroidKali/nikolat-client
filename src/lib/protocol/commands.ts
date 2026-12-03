@@ -136,6 +136,43 @@ export function cmdMf1WriteBlock(
   return { cmd: CMD.WRITE_MF_1_BLOCK, data }
 }
 
+/**
+ * 批量写一个扇区里的若干块（0x47）。
+ *
+ * 载荷：[keyType | sectorToBlock(sector) | key6 | bmpLo bmpHi | data16 × n]
+ *
+ * 和读扇区一样，第二个字节传的是 **扇区起始绝对块号**（sectorToBlock），
+ * 不是扇区号 —— 4K 卡的后 8 个扇区里这两者并不相等。
+ * bmp 则是「扇区内块索引」的位图（0..15），与小程序 requestWRBLMoreStandard 一致。
+ */
+export function cmdMf1WriteSector(
+  sectorBlock: number,
+  keyType: number,
+  key: Uint8Array,
+  blockIdxs: number[],
+  datas: Uint8Array[],
+): { cmd: number; data: Uint8Array } {
+  const bmp = [0, 0]
+  for (const i of blockIdxs) {
+    if (i < 0 || i > 15) throw new Error(`块索引超出范围：${i}`)
+    bmp[(i >> 3) & 1] |= 1 << (i & 7)
+  }
+
+  const data = new Uint8Array(2 + 6 + 2 + datas.length * 16)
+  let p = 0
+  data[p++] = keyType
+  data[p++] = sectorBlock
+  data.set(key, p)
+  p += 6
+  data[p++] = bmp[0]
+  data[p++] = bmp[1]
+  for (const d of datas) {
+    data.set(d, p)
+    p += 16
+  }
+  return { cmd: CMD.WRITE_MF_N_BLOCK, data }
+}
+
 export function cmdFCheckOneSector(
   block: number, keyType: number, keys: Uint8Array[],
 ): { cmd: number; data: Uint8Array } {
