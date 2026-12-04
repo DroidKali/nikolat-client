@@ -12,7 +12,7 @@ import type { CryptoRequest, CryptoResponse, DarksideData } from '@/lib/types'
 import { hex2bytes } from '@/lib/hex'
 import { solveDarkside, solveHardnested, solveNested, solveStaticNested } from './solver'
 import {
-  setEngine, wasmDarksideRecover, wasmNestedRecover, wasmNestedRecoverDual,
+  setEngine, wasmDarksideRecover, wasmNestedRecover, wasmNestedRecoverDual, wasmRf08sSolve,
 } from './wasm-loader'
 
 /**
@@ -115,6 +115,7 @@ self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
   let keys: string[] = []
   let engine = 'js'
   let error: string | undefined
+  let note: string | undefined
 
   try {
     switch (req.type) {
@@ -160,6 +161,14 @@ self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
       case 'hardnested':
         keys = solveHardnested(req.data)
         break
+      case 'rf08s': {
+        const d = req.data
+        const r = await wasmRf08sSolve(d.uid, d.ntA, d.ntEncA, d.ntB, d.ntEncB, d.parBit)
+        keys = r.keys
+        engine = 'wasm'
+        note = `par 位=${d.parBit} · 1NT 候选 A=${r.candA} B=${r.candB} · 种子匹配 A=${r.matchedA} B=${r.matchedB}`
+        break
+      }
     }
   } catch (err) {
     // 不能让异常变成 unhandled rejection：那样主线程的 Promise 永远 pending，
@@ -173,6 +182,7 @@ self.onmessage = async (e: MessageEvent<CryptoRequest>) => {
     keys,
     elapsed: performance.now() - start,
     engine,
+    ...(note ? { note } : {}),
     ...(error ? { error } : {}),
   }
 

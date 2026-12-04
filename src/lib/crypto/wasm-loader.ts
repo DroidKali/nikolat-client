@@ -31,6 +31,12 @@ interface CryptoWasmModule {
   ) => number
   _darkside_key_hi: (idx: number) => number
   _darkside_key_lo: (idx: number) => number
+  _rf08s_seed: (nt: number, key: bigint) => number
+  _rf08s_1nt: (uid: number, nt: number, ntEnc: number, slot: number, parBit: number) => number
+  _rf08s_match: (ntA: number, ntB: number) => number
+  _rf08s_match_count: (slot: number) => number
+  _rf08s_match_hi: (slot: number, idx: number) => number
+  _rf08s_match_lo: (slot: number, idx: number) => number
   _prng_succ: (x: number, n: number) => number
   _prng_validate: (nonce: number) => number
   _nonce_dist: (from: number, to: number) => number
@@ -365,6 +371,53 @@ export async function wasmDarksideRecover(
     keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
   }
   return keys
+}
+
+export interface Rf08sResult {
+  /** 两条 trace 的种子匹配结果，A/B 合并去重；拿去逐条认证 */
+  keys: string[]
+  /** 每条 trace 的 1NT 候选数（奇偶过滤后） */
+  candA: number
+  candB: number
+  /** 通过 seednt16 求交后剩下的 A / B 条数 */
+  matchedA: number
+  matchedB: number
+}
+
+/**
+ * FM11RF08S 2x1NT（Doegox 2024，eprint 2024/1275）。
+ *
+ * 设备 0x82 一次给出 A、B 两条 trace，正好够这个攻击：各自用 1NT 反推出
+ * ~2^15 个候选，再按 seednt16 求交 —— 真 keyA/keyB 的种子相等，随机 key 的
+ * 种子撞上只是概率事件。求交后仍然有上万条，必须拿去认证才定得下来。
+ *
+ * parBit 是那条 trace 记录的最后一个字节的奇偶假设。厂商没公开 par 的映射，
+ * 所以调用方试 0、不行再试 1；选错会把真 key 滤掉（表现为认证全不过）。
+ */
+export async function wasmRf08sSolve(
+  uid: number, ntA: number, ntEncA: number, ntB: number, ntEncB: number, parBit: number,
+): Promise<Rf08sResult> {
+  requireC('rf08s_1nt')
+  const mod = await getModule()
+
+  const candA = mod._rf08s_1nt(uid >>> 0, ntA >>> 0, ntEncA >>> 0, 0, parBit) | 0
+  const candB = mod._rf08s_1nt(uid >>> 0, ntB >>> 0, ntEncB >>> 0, 1, parBit) | 0
+  mod._rf08s_match(ntA >>> 0, ntB >>> 0)
+
+  const matchedA = mod._rf08s_match_count(0)
+  const matchedB = mod._rf08s_match_count(1)
+
+  const seen = new Set<string>()
+  for (let slot = 0; slot < 2; slot++) {
+    const n = mod._rf08s_match_count(slot)
+    for (let i = 0; i < n; i++) {
+      const hi = mod._rf08s_match_hi(slot, i) >>> 0
+      const lo = mod._rf08s_match_lo(slot, i) >>> 0
+      seen.add(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
+    }
+  }
+
+  return { keys: [...seen], candA, candB, matchedA, matchedB }
 }
 
 export async function wasmPrngSuccessor(x: number, n: number): Promise<number> {

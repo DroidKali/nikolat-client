@@ -119,6 +119,19 @@ export interface DarksideData {
   }[]
 }
 
+/**
+ * FM11RF08S 2x1NT：0x82 一次采集给出的两条 trace。
+ * par 只用到最低位（奇偶过滤），厂商映射未知，所以由调用方试 0 / 1。
+ */
+export interface RF08SData {
+  uid: number
+  ntA: number
+  ntEncA: number
+  ntB: number
+  ntEncB: number
+  parBit: 0 | 1
+}
+
 // === Crypto Worker Messages ===
 /** 引擎选择必须随消息传下去：worker 读不到 main thread 的 localStorage */
 export type CryptoEngineName = 'auto' | 'c' | 'rust'
@@ -128,6 +141,7 @@ export type CryptoRequest =
   | { type: 'nested'; data: NestedData; engine?: CryptoEngineName }
   | { type: 'staticnested'; data: StaticNestedData; engine?: CryptoEngineName }
   | { type: 'hardnested'; data: Uint8Array; engine?: CryptoEngineName }
+  | { type: 'rf08s'; data: RF08SData; engine?: CryptoEngineName }
 
 export interface CryptoResponse {
   type: string
@@ -135,6 +149,8 @@ export interface CryptoResponse {
   elapsed: number
   /** 实际用到的实现：'wasm' 或 'js'（回落） */
   engine?: string
+  /** 额外说明（候选数、匹配数等），给日志用 */
+  note?: string
   /** worker 里抛出的异常信息。有值时 keys 必为空。 */
   error?: string
 }

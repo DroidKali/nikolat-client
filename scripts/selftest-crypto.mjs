@@ -66,6 +66,8 @@ for (const fn of [
   '_crypto1_keystream', '_nested_recover', '_nested_recover_dual',
   '_nested_key_hi', '_nested_key_lo', '_mfkey32',
   '_darkside_recover', '_darkside_key_hi', '_darkside_key_lo',
+  '_rf08s_seed', '_rf08s_1nt', '_rf08s_cand_count', '_rf08s_cand_hi', '_rf08s_cand_lo',
+  '_rf08s_match', '_rf08s_match_count', '_rf08s_match_hi', '_rf08s_match_lo',
 ]) {
   if (typeof mod[fn] !== 'function') {
     throw new Error(`crypto1.wasm 没导出 ${fn.slice(1)}：编译参数或 KEEPALIVE 掉了`)
@@ -217,8 +219,66 @@ for (const c of cases) {
   )
 }
 
+// FM11RF08S 2x1NT
+// ① seednt16 与 PM3 的 compute_seednt16_nt32() 逐位对齐：下面 6 组结果是用
+//    proxmark3/tools/mfc/card_only/staticnested_2x1nt_rf08s.c 的源码单独编译
+//    跑出来的，不是我们自己算完再抄回来的。
+// ② 1NT 候选：合成一条 trace（已知 key），断言真 key 在候选里，且奇偶过滤
+//    确实把数量砍下来了（这道过滤是 PM3 staticnested_1nt.c 的核心一步）。
+{
+  const seedCases = [
+    [0x00000000, 0xffffffffffffn, 0x4b90],
+    [0x7bfc7a5b, 0xa0a1a2a3a4a5n, 0xd22c],
+    [0xd14191b3, 0x4d3a99c351ddn, 0x83ca],
+    [0x2e9e49fc, 0x000000000001n, 0x0e8e],
+    [0x11223344, 0xc0a9cf0ceb00n, 0x4aee],
+    [0xffffffff, 0xfffffffffffen, 0x6802],
+  ]
+  let seedOk = 0
+  for (const [nt, key, expect] of seedCases) {
+    if (mod._rf08s_seed(nt, key) === expect) seedOk++
+    else console.log(`  ✗ seed16 nt=${hex32(nt)} key=${hex(key)} 期望 ${expect.toString(16)} 实得 ${mod._rf08s_seed(nt, key).toString(16)}`)
+  }
+  if (seedOk !== seedCases.length) failed++
+  console.log(`${seedOk === seedCases.length ? '✓' : '✗'} rf08s seednt16 ${seedOk}/${seedCases.length}  [PM3 staticnested_2x1nt 对齐]`)
+
+  const uid = 0xa13e4902
+  const key = 0xc0a9cf0ceb00n
+  const nt = 0x11223344
+  const ks = mod._crypto1_keystream(key, (uid ^ nt) >>> 0) >>> 0
+  const ntEnc = (nt ^ ks) >>> 0
+
+  const readCand = (slot, n) => {
+    const out = []
+    for (let i = 0; i < n; i++) {
+      const hi = mod._rf08s_cand_hi(slot, i) >>> 0
+      const lo = mod._rf08s_cand_lo(slot, i) >>> 0
+      out.push((BigInt(hi & 0xffff) << 32n) | BigInt(lo))
+    }
+    return out
+  }
+
+  const rawN = mod._rf08s_1nt(uid, nt, ntEnc, 0, -1)
+  const raw = readCand(0, rawN)
+
+  // 合成 trace 的 par_err = 0 ⇒ 这条记录的奇偶位 = parity(ntEnc 最后字节)
+  let parBit = 0
+  for (let b = ntEnc & 0xff; b; b >>= 1) parBit ^= b & 1
+  const fltN = mod._rf08s_1nt(uid, nt, ntEnc, 0, parBit)
+  const flt = readCand(0, fltN)
+
+  const hit = flt.includes(key)
+  const shrank = fltN > 0 && fltN < rawN * 0.75
+  const good = hit && shrank && raw.includes(key)
+  if (!good) failed++
+  console.log(
+    `${good ? '✓' : '✗'} rf08s 1nt uid=${hex32(uid)} nt=${hex32(nt)} ` +
+    `不过滤=${rawN} 奇偶过滤=${fltN} 真 key 在候选里=${hit}  [候选收缩]`,
+  )
+}
+
 if (failed) {
   console.error(`\n${failed} 项未通过 —— 实现有问题，别发布`)
   process.exit(1)
 }
-console.log(`\n${cases.length}/${cases.length} nested 用例 + mfkey32 / darkside / dual 向量 全部命中`)
+console.log(`\n${cases.length}/${cases.length} nested 用例 + mfkey32 / darkside / nested-dual / rf08s 向量 全部命中`)

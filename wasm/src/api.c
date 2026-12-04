@@ -240,6 +240,203 @@ int nested_recover_dual(uint32_t uid,
 }
 
 // ============================================================
+// FM11RF08S 2x1NT（Doegox 2024，eprint 2024/1275）
+//
+// 参考：
+//   proxmark3/tools/mfc/card_only/staticnested_1nt.c       单条 trace → 候选字典
+//   proxmark3/tools/mfc/card_only/staticnested_2x1nt_rf08s.c  两份字典按种子求交
+//
+// 设备 0x82 一次就给出 A、B 两条 trace（明文 nT、密文、奇偶），正好够 2x1NT。
+//
+// 与上游的一处**有意简化**：staticnested_1nt 会拿 nt_par_enc 的最低位再砍掉
+// 一半候选。那个 4 位映射厂商没公开（bridge.py 里就得把 low/high/lowinv/highinv
+// 四种都试一遍），而它只影响候选数量、不影响正确性 —— 真正的判据是两条 trace
+// 的 seednt16 相等。所以这里不做奇偶过滤，直接全量候选，用种子筛。
+// 代价是候选从 ~2^15 涨到 ~2^16，但筛完仍然只有几千条，认证得动。
+// ============================================================
+#define RF08S_MAX_KEYS (1 << 18)
+
+static uint64_t rf08s_cand[2][RF08S_MAX_KEYS];
+static int rf08s_cand_n[2];
+static uint64_t rf08s_out[2][RF08S_MAX_KEYS];
+static int rf08s_match_n[2];
+static uint8_t rf08s_seedmap[1 << 16];
+
+static uint16_t prev8_lfsr16[1 << 16];
+static uint16_t prev14_lfsr16[1 << 16];
+static int rf08s_lfsr16_ready = 0;
+
+/** 上游 init_lfsr16_table()（staticnested_2x1nt_rf08s.c:24） */
+static void rf08s_init_lfsr16(void) {
+    if (rf08s_lfsr16_ready) return;
+    uint16_t buffer[16] = {0};
+    uint16_t x = 1;
+    for (uint32_t i = 0; i < 65536 + 16; ++i) {
+        prev8_lfsr16[buffer[(i + 8) % 16]] = buffer[i % 16];
+        prev14_lfsr16[buffer[(i + 14) % 16]] = buffer[i % 16];
+        x = x >> 1 | (x ^ x >> 2 ^ x >> 3 ^ x >> 5) << 15;
+        buffer[i % 16] = (x & 0xFF) << 8 | x >> 8;
+    }
+    rf08s_lfsr16_ready = 1;
+}
+
+/** 上游 compute_seednt16_nt32()：key 与 nT 一起折叠成 16 位 PRNG 状态 */
+static uint16_t rf08s_seed16(uint32_t nt32, uint64_t key) {
+    static const uint8_t a[16] = {0, 8, 9, 4, 6, 11, 1, 15, 12, 5, 2, 13, 10, 14, 3, 7};
+    static const uint8_t b[16] = {0, 13, 1, 14, 4, 10, 15, 7, 5, 3, 8, 6, 9, 2, 12, 11};
+
+    uint16_t nt = prev14_lfsr16[nt32 >> 16];
+    int odd = 1;
+    for (uint8_t i = 0; i < 6 * 8; i += 8) {
+        if (odd) {
+            nt ^= a[(key >> i) & 0xF];
+            nt ^= (b[(key >> (i + 4)) & 0xF]) << 4;
+        } else {
+            nt ^= b[(key >> i) & 0xF];
+            nt ^= (a[(key >> (i + 4)) & 0xF]) << 4;
+        }
+        odd ^= 1;
+        nt = prev8_lfsr16[nt];
+    }
+    return nt;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t rf08s_seed(uint32_t nt, uint64_t key) {
+    rf08s_init_lfsr16();
+    return rf08s_seed16(nt, key);
+}
+
+/**
+ * 上游 generate_keys() 里的奇偶过滤（staticnested_1nt.c:86-101）。
+ *
+ * 原理：候选 key 反推出来的第二个 keystream word 的最高位，和这条 trace
+ * 记录的最后一个字节的奇偶错误有关。只用到 nt_par_enc 的**最低位**，所以
+ * 未知的只是「这一个 bit 到底是 0 还是 1」。
+ *
+ * 厂商没公开 par 这 4 位的映射（bridge.py 里得把 low/high/lowinv/highinv
+ * 四种都试一遍），因此这里把 bit 当参数：调用方先试 0、不行再试 1。
+ * 选错的话真 key 会被滤掉，表现为「认证全不通过」，换一个 bit 再来即可。
+ */
+static int rf08s_parity_ok(uint64_t lfsr, uint32_t nt, uint32_t uid, int par_bit) {
+    struct Crypto1State s;
+    crypto1_init(&s, lfsr);
+    crypto1_word(&s, nt ^ uid, 0);
+    uint32_t ks2 = crypto1_word(&s, 0, 0);
+
+    int lastpar1 = oddparity8(nt & 0xFF);
+    int kslastp = (ks2 >> 24) & 1;
+    int lastpar2 = (par_bit & 1) ^ kslastp;
+    return lastpar1 == lastpar2;
+}
+
+/**
+ * 一条 trace 的候选密钥。slot 0 = KeyA 那条，1 = KeyB 那条。
+ * par_bit 传 0/1 启用上游的奇偶过滤，传 -1 不过滤（只用于对照/调试）。
+ */
+EMSCRIPTEN_KEEPALIVE
+int rf08s_1nt(uint32_t uid, uint32_t nt, uint32_t nt_enc, int slot, int par_bit) {
+    if (slot < 0 || slot > 1) return 0;
+    rf08s_cand_n[slot] = 0;
+
+    uint32_t ks1 = nt ^ nt_enc;
+    struct Crypto1State *rev = lfsr_recovery32(ks1, nt ^ uid);
+    if (!rev) return 0;
+
+    struct Crypto1State *start = rev;
+    while ((rev->odd != 0 || rev->even != 0)
+           && rf08s_cand_n[slot] < RF08S_MAX_KEYS) {
+        lfsr_rollback_word(rev, nt ^ uid, 0);
+        uint64_t k = 0;
+        crypto1_get_lfsr(rev, &k);
+        if (k != 0 && (par_bit < 0 || rf08s_parity_ok(k, nt, uid, par_bit))) {
+            rf08s_cand[slot][rf08s_cand_n[slot]++] = k;
+        }
+        rev++;
+    }
+
+    free(start);
+    return rf08s_cand_n[slot];
+}
+
+/**
+ * 2x1NT 的核心：KeyA/KeyB 的候选里，只有 seednt16 对得上的那一对才是真的。
+ *
+ * 用 64 KB 的 seed 位图做筛，不做 O(n²) 交叉比较（上游那个双重循环在
+ * 2^15 × 2^15 上是 1e9 次，浏览器里会卡死）。
+ */
+EMSCRIPTEN_KEEPALIVE
+int rf08s_match(uint32_t nt_a, uint32_t nt_b) {
+    rf08s_init_lfsr16();
+    rf08s_match_n[0] = 0;
+    rf08s_match_n[1] = 0;
+
+    int na = rf08s_cand_n[0];
+    int nb = rf08s_cand_n[1];
+    if (na <= 0 || nb <= 0) return 0;
+
+    memset(rf08s_seedmap, 0, sizeof(rf08s_seedmap));
+    for (int i = 0; i < nb; i++) {
+        rf08s_seedmap[rf08s_seed16(nt_b, rf08s_cand[1][i])] = 1;
+    }
+    for (int i = 0; i < na; i++) {
+        if (rf08s_seedmap[rf08s_seed16(nt_a, rf08s_cand[0][i])]) {
+            rf08s_out[0][rf08s_match_n[0]++] = rf08s_cand[0][i];
+        }
+    }
+
+    memset(rf08s_seedmap, 0, sizeof(rf08s_seedmap));
+    for (int i = 0; i < na; i++) {
+        rf08s_seedmap[rf08s_seed16(nt_a, rf08s_cand[0][i])] = 1;
+    }
+    for (int i = 0; i < nb; i++) {
+        if (rf08s_seedmap[rf08s_seed16(nt_b, rf08s_cand[1][i])]) {
+            rf08s_out[1][rf08s_match_n[1]++] = rf08s_cand[1][i];
+        }
+    }
+
+    return rf08s_match_n[0];
+}
+
+EMSCRIPTEN_KEEPALIVE
+int rf08s_match_count(int slot) {
+    if (slot < 0 || slot > 1) return 0;
+    return rf08s_match_n[slot];
+}
+
+// 候选（未匹配）列表的访问器：UI 要显示「这条 trace 有多少候选」，
+// 也方便自检脚本核对真 key 在不在里面。
+EMSCRIPTEN_KEEPALIVE
+int rf08s_cand_count(int slot) {
+    if (slot < 0 || slot > 1) return 0;
+    return rf08s_cand_n[slot];
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t rf08s_cand_hi(int slot, int idx) {
+    if (slot < 0 || slot > 1 || idx < 0 || idx >= rf08s_cand_n[slot]) return 0;
+    return (uint32_t)(rf08s_cand[slot][idx] >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t rf08s_cand_lo(int slot, int idx) {
+    if (slot < 0 || slot > 1 || idx < 0 || idx >= rf08s_cand_n[slot]) return 0;
+    return (uint32_t)(rf08s_cand[slot][idx] & 0xFFFFFFFF);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t rf08s_match_hi(int slot, int idx) {
+    if (slot < 0 || slot > 1 || idx < 0 || idx >= rf08s_match_n[slot]) return 0;
+    return (uint32_t)(rf08s_out[slot][idx] >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t rf08s_match_lo(int slot, int idx) {
+    if (slot < 0 || slot > 1 || idx < 0 || idx >= rf08s_match_n[slot]) return 0;
+    return (uint32_t)(rf08s_out[slot][idx] & 0xFFFFFFFF);
+}
+
+// ============================================================
 // crapto1_recover32: Low-level lfsr_recovery32 wrapper
 // Returns array of candidate keys, count in out_count
 // ============================================================

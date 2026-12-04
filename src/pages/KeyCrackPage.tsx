@@ -396,9 +396,56 @@ export function KeyCrackPage() {
                     },
                   }
                   addLog(mkLog('success', `采集完成 uid=${task.uid} A:${task.cores.typeA.nt}/${task.cores.typeA.nt_enc}/${task.cores.typeA.par} B:${task.cores.typeB.nt}/${task.cores.typeB.nt_enc}/${task.cores.typeB.par}`))
-                  saveJson(`rf08s_${task.uid}.json`, task)
-                  addLog(mkLog('info', '已导出 JSON。本地算：python crack/bridge.py rf08s_<uid>.json'))
-                  addLog(mkLog('info', '这一步不依赖厂商云端：2x1NT 的数学在 /opt/mfc 里跑'))
+
+                  // 本地 2x1NT：不再需要 bridge.py 或厂商云端。
+                  // block 15 属于扇区 3，所以算出来的就是 S03 的 KeyA/KeyB。
+                  const sec = 3
+                  let got: { keyA: string | null; keyB: string | null } | null = null
+
+                  for (const parBit of [0, 1] as const) {
+                    if (abortRef.current || got) break
+                    addLog(mkLog('info', `本地求解 2x1NT（par 最低位=${parBit}）...`))
+                    try {
+                      const res = await solverRef.current.solve({
+                        type: 'rf08s',
+                        data: {
+                          uid: p.uid,
+                          ntA: p.typeA.nt, ntEncA: p.typeA.ntEnc,
+                          ntB: p.typeB.nt, ntEncB: p.typeB.ntEnc,
+                          parBit,
+                        },
+                      })
+                      addLog(mkLog('info', `${res.note ?? '2x1NT'} → ${res.keys.length} 个候选，开始认证`))
+
+                      // 分批认证：候选上万条，一批 2000 条（设备内部 80 把一包），
+                      // 每批回一次进度，顺便给「停止」留出响应点。
+                      for (let i = 0; i < res.keys.length && !got; i += 2000) {
+                        if (abortRef.current) break
+                        const part = res.keys.slice(i, i + 2000)
+                        const chk = await device.checkAllKeys([sec], part)
+                        if (chk[sec]?.keyA || chk[sec]?.keyB) {
+                          got = chk[sec]
+                        } else {
+                          addLog(mkLog('info', `已认证 ${Math.min(i + part.length, res.keys.length)}/${res.keys.length}...`))
+                        }
+                      }
+                    } catch (e) {
+                      addLog(mkLog('warn', `2x1NT 求解失败: ${e instanceof Error ? e.message : '未知错误'}`))
+                    }
+                  }
+
+                  if (got && (got.keyA || got.keyB)) {
+                    fchkResult = { ...fchkResult, [sec]: { keyA: got.keyA, keyB: got.keyB } }
+                    setKeyMap({ ...fchkResult })
+                    knownSector = sec
+                    beep('ok')
+                    addLog(mkLog('success', `S${sec.toString().padStart(2, '0')} 密钥已恢复：A=${got.keyA ?? '—'} B=${got.keyB ?? '—'}`))
+                    addLog(mkLog('info', '继续用 nested 解其余扇区...'))
+                  } else {
+                    addLog(mkLog('warn', '两种 par 假设都没算出能通过认证的密钥'))
+                    saveJson(`rf08s_${h32(p.uid)}.json`, task)
+                    addLog(mkLog('info', `已导出 JSON 兜底：python crack/bridge.py rf08s_${h32(p.uid)}.json`))
+                  }
                 }
               } catch (e) {
                 addLog(mkLog('warn', `0x82 采集异常: ${e instanceof Error ? e.message : '未知错误'}`))
