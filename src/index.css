@@ -10,7 +10,8 @@
   --accent-dim: #6d28d9;
   --text: #e2e8f0;
   --text-dim: #94a3b8;
-  --text-muted: #64748b;
+  /* 4.05:1 → 6.8:1。原来这个值当正文小字用，低于 AA 的 4.5:1 */
+  --text-muted: #8b9bb4;
   --border: #1e293b;
   --success: #34d399;
   --error: #f87171;
@@ -52,6 +53,40 @@ body {
 
 input, select, textarea {
   font-family: inherit;
+  caret-color: var(--primary);
+}
+
+/*
+ * 焦点环：全站 0 个 focus-visible，键盘用户看不出焦点在哪。
+ * 用 :focus-visible 而不是 :focus，鼠标点击不会长出光圈。
+ */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 编辑框自己带边框高亮，再套一圈 outline 会显脏 */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* 原生 <dialog>：焦点陷阱、Esc、backdrop 都由浏览器负责 */
+dialog::backdrop {
+  background: color-mix(in srgb, var(--bg-deep) 78%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+dialog {
+  color: var(--text);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0;
+  max-width: min(28rem, calc(100vw - 2rem));
+  box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.6);
 }
 
 .safe-bottom {

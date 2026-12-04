@@ -135,7 +135,7 @@ export function WalletPage() {
             className="flex-1 bg-transparent text-sm outline-none text-[var(--text)] placeholder-[var(--text-muted)]"
           />
         </div>
-        <button
+        <button type="button"
           onClick={handleImport}
           className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors"
           title="导入"
@@ -176,10 +176,10 @@ export function WalletPage() {
                     autoFocus
                     onClick={(e) => e.stopPropagation()}
                   />
-                  <button onClick={(e) => { e.stopPropagation(); commitRename() }} className="text-[var(--success)]">
+                  <button type="button" onClick={(e) => { e.stopPropagation(); commitRename() }} className="text-[var(--success)]">
                     <Check size={12} />
                   </button>
-                  <button onClick={(e) => { e.stopPropagation(); setRenaming(null) }} className="text-[var(--error)]">
+                  <button type="button" onClick={(e) => { e.stopPropagation(); setRenaming(null) }} className="text-[var(--error)]">
                     <X size={12} />
                   </button>
                 </div>
@@ -195,13 +195,13 @@ export function WalletPage() {
               <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{formatDate(d.updatedAt)}</div>
             </div>
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 sm:transition-opacity">
-              <button
+              <button type="button"
                 onClick={(e) => { e.stopPropagation(); startRename(d) }}
                 className="p-1 rounded hover:bg-[var(--bg-deep)]"
               >
                 <Edit3 size={12} className="text-[var(--text-muted)]" />
               </button>
-              <button
+              <button type="button"
                 onClick={(e) => { e.stopPropagation(); handleDelete(d.id) }}
                 className="p-1 rounded hover:bg-[var(--error)]/10"
               >
@@ -221,7 +221,7 @@ export function WalletPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <button
+          <button type="button"
             onClick={() => setSelected(null)}
             className="sm:hidden flex items-center gap-1 text-xs text-[var(--primary)] mb-2"
           >
@@ -235,6 +235,7 @@ export function WalletPage() {
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <select
+            aria-label="导出格式"
             value={exportFormat}
             onChange={(e) => setExportFormat(e.target.value as 'json' | 'bin' | 'eml')}
             className="px-2 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-xs text-[var(--text)] outline-none"
@@ -243,7 +244,7 @@ export function WalletPage() {
             <option value="bin">BIN</option>
             <option value="eml">EML</option>
           </select>
-          <button
+          <button type="button"
             onClick={() => { handleExport() }}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-sm text-[var(--text-dim)] transition-colors"
           >

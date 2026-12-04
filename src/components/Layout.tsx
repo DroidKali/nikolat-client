@@ -53,8 +53,8 @@ export function Layout() {
           <DeviceStatus />
         </header>
 
-        {/* Content */}
-        <main className="flex-1 overflow-auto p-4 sm:p-6 pb-20 sm:pb-6">
+        {/* Content：底部留白由 tab 高度 + 安全区算出来，不写死 pb-20 */}
+        <main className="flex-1 overflow-auto p-4 sm:p-6 pb-[calc(4.25rem+env(safe-area-inset-bottom))] sm:pb-6">
           <Outlet />
         </main>
       </div>

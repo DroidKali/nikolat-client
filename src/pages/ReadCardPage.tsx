@@ -218,7 +218,7 @@ export function ReadCardPage() {
         <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />
           <span className="mt-4 text-sm">未检测到标签</span>
-          <button
+          <button type="button"
             onClick={() => { scanTag() }}
             className="mt-4 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm"
           >
@@ -252,7 +252,7 @@ export function ReadCardPage() {
           )}
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <button
+            <button type="button"
               onClick={() => { handleRead() }}
               disabled={reading}
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
@@ -264,6 +264,7 @@ export function ReadCardPage() {
             {data && (
               <>
                 <select
+                  aria-label="导出格式"
                   value={exportFormat}
                   onChange={(e) => setExportFormat(e.target.value as 'eml' | 'bin')}
                   className="px-2 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-xs text-[var(--text)] outline-none"
@@ -271,14 +272,14 @@ export function ReadCardPage() {
                   <option value="eml">EML</option>
                   <option value="bin">BIN</option>
                 </select>
-                <button
+                <button type="button"
                   onClick={handleExport}
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 transition-colors text-sm text-[var(--text-dim)]"
                 >
                   <Download size={16} />
                   <span className="hidden sm:inline">导出</span>
                 </button>
-                <button
+                <button type="button"
                   onClick={() => { handleSave() }}
                   disabled={saved}
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--success)]/50 transition-colors text-sm text-[var(--text-dim)] disabled:opacity-50"

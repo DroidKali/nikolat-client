@@ -67,6 +67,7 @@ export function SettingsPage() {
           <div className="flex items-center justify-between gap-4">
             <span className="text-sm">WASM 实现</span>
             <select
+              aria-label="加密引擎"
               value={engine}
               onChange={(e) => changeEngine(e.target.value as CryptoEngine)}
               className="px-3 py-1.5 rounded-lg bg-[var(--bg-base)] border border-[var(--border)] text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]/50"
@@ -94,7 +95,7 @@ export function SettingsPage() {
           <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">
             密钥字典 ({keys.length})
           </h3>
-          <button
+          <button type="button"
             onClick={resetKeys}
             className="flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
             title="只恢复出厂的那 19 把，自定义的会丢"
@@ -115,7 +116,7 @@ export function SettingsPage() {
             }`}
             onKeyDown={(e) => e.key === 'Enter' && addKey()}
           />
-          <button
+          <button type="button"
             onClick={addKey}
             disabled={!isHexKey(newKey)}
             className="px-3 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
@@ -132,7 +133,7 @@ export function SettingsPage() {
               }`}
             >
               <span className="text-[var(--text-dim)]">{key}</span>
-              <button
+              <button type="button"
                 onClick={() => removeKey(key)}
                 className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--error)]/10 transition-all"
               >

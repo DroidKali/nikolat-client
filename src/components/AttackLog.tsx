@@ -31,13 +31,25 @@ function formatTime(ts: number): string {
 
 export function AttackLog({ entries }: Props) {
   const bottomRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const box = scrollRef.current
+    if (!box) return
+    // 只在「本来就贴着底部」时才跟随。用户往上翻看历史日志时别把他拽回来 ——
+    // 之前是无条件 scrollIntoView，翻两行就被弹回底部。
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48
+    if (nearBottom) bottomRef.current?.scrollIntoView({ block: 'end' })
   }, [entries.length])
 
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] h-64 overflow-y-auto p-3 font-mono text-xs leading-5">
+    <div
+      ref={scrollRef}
+      className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] h-64 overflow-y-auto p-3 font-mono text-xs leading-5"
+      role="log"
+      aria-live="polite"
+      aria-label="攻击日志"
+    >
       {entries.length === 0 && (
         <span className="text-[var(--text-muted)]">等待中...</span>
       )}

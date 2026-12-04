@@ -650,7 +650,7 @@ export function KeyCrackPage() {
       {connected && !tagInfo && (
         <div className="p-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-center">
           <span className="text-sm text-[var(--text-muted)]">未检测到标签</span>
-          <button
+          <button type="button"
             onClick={() => { scanTag() }}
             className="ml-3 px-3 py-1.5 text-xs rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors"
           >
@@ -661,6 +661,7 @@ export function KeyCrackPage() {
 
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <select
+          aria-label="攻击策略"
           value={strategy}
           onChange={(e) => setStrategy(e.target.value)}
           disabled={running}
@@ -672,7 +673,7 @@ export function KeyCrackPage() {
         </select>
 
         {!running ? (
-          <button
+          <button type="button"
             onClick={() => { handleStart() }}
             disabled={!connected || !tagInfo}
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
@@ -681,7 +682,7 @@ export function KeyCrackPage() {
             开始攻击
           </button>
         ) : (
-          <button
+          <button type="button"
             onClick={handleStop}
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--error)]/10 text-[var(--error)] border border-[var(--error)]/30 hover:bg-[var(--error)]/20 transition-colors text-sm"
           >

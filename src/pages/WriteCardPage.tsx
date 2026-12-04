@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { Upload, CheckCircle, AlertCircle, Radio, FileUp } from 'lucide-react'
 import { HexViewer } from '@/components/HexViewer'
+import { InlineNotice } from '@/components/InlineNotice'
 import { useDevice } from '@/lib/hooks/useDevice'
 import type { NfcDevice } from '@/lib/ble/device'
 import { wallet } from '@/lib/wallet/store'
@@ -43,6 +44,16 @@ export function WriteCardPage() {
   const [lfId, setLfId] = useState('')
   const [lfTarget, setLfTarget] = useState<'t5577' | '8265'>('t5577')
   const [fileBlocks, setFileBlocks] = useState<string[]>([])
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const confirmRef = useRef<HTMLDialogElement>(null)
+
+  // 原生 <dialog> 的开关由 showModal/close 控制，React 只负责同步状态
+  useEffect(() => {
+    const dlg = confirmRef.current
+    if (!dlg) return
+    if (confirmOpen && !dlg.open) dlg.showModal()
+    else if (!confirmOpen && dlg.open) dlg.close()
+  }, [confirmOpen])
   const [fileName, setFileName] = useState('')
   /**
    * 是否同时写 trailer（密钥 + 访问位）。
@@ -584,7 +595,7 @@ export function WriteCardPage() {
 
       {/* HF / LF toggle */}
       <div className="flex gap-2">
-        <button
+        <button type="button"
           onClick={() => setLfMode(false)}
           className={`px-4 py-2 rounded-lg text-sm transition-colors border ${
             !lfMode
@@ -594,7 +605,7 @@ export function WriteCardPage() {
         >
           HF 高频
         </button>
-        <button
+        <button type="button"
           onClick={() => setLfMode(true)}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm transition-colors border ${
             lfMode
@@ -611,7 +622,7 @@ export function WriteCardPage() {
         <div className="space-y-4">
           <div className="flex gap-2">
             {(['t5577', '8265'] as const).map(t => (
-              <button
+              <button type="button"
                 key={t}
                 onClick={() => setLfTarget(t)}
                 className={`px-3 py-1.5 rounded-lg text-xs border transition-colors ${
@@ -637,7 +648,7 @@ export function WriteCardPage() {
           {/* Write channel */}
           <div className="flex flex-wrap gap-2">
             {channels.map(c => (
-              <button
+              <button type="button"
                 key={c.value}
                 onClick={() => setChannel(c.value)}
                 className={`px-3 py-1.5 rounded-lg text-xs border transition-colors ${
@@ -703,7 +714,7 @@ export function WriteCardPage() {
           {/* Data source */}
           <div className="flex flex-wrap gap-2">
             {([['wallet', '从卡包'], ['file', '导入文件'], ['manual', '手动输入']] as const).map(([v, l]) => (
-              <button
+              <button type="button"
                 key={v}
                 onClick={() => {
                   setSource(v as DataSource)
@@ -731,7 +742,7 @@ export function WriteCardPage() {
             <div className="space-y-3">
               <div className="grid grid-cols-1 gap-2 max-h-48 overflow-y-auto">
                 {dumps.map(d => (
-                  <button
+                  <button type="button"
                     key={d.id}
                     onClick={() => setSelectedDump(d)}
                     className={`flex items-center justify-between p-3 rounded-lg border transition-colors text-left ${
@@ -768,7 +779,7 @@ export function WriteCardPage() {
                   </div>
                 </div>
               ) : (
-                <button
+                <button type="button"
                   onClick={() => fileRef.current?.click()}
                   className="w-full py-8 rounded-lg border-2 border-dashed border-[var(--border)] text-sm text-[var(--text-muted)] hover:border-[var(--primary)]/30 transition-colors"
                 >
@@ -791,10 +802,10 @@ export function WriteCardPage() {
 
       {/* Write button + progress */}
       <div className="flex items-center gap-4">
-        <button
-          onClick={() => { handleWrite() }}
+        <button type="button"
+          onClick={() => (lfMode ? void handleWrite() : setConfirmOpen(true))}
           disabled={!connected || status === 'writing' || status === 'verifying' || !canWrite}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40"
+          className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Upload size={16} />
           写入
@@ -822,11 +833,15 @@ export function WriteCardPage() {
         )}
 
         {status === 'done' && (
-          <div className="flex items-center gap-2 text-[var(--success)] text-sm">
-            <CheckCircle size={16} />
-            写入完成
+          <div className="text-sm text-[var(--success)]">
+            <div className="flex items-center gap-2">
+              <CheckCircle size={16} />
+              写入完成
+            </div>
             {errorMsg && (
-              <span className="text-[var(--warning)] text-xs">· {errorMsg}</span>
+              <div className="mt-2 max-w-md">
+                <InlineNotice tone="warn">{errorMsg}</InlineNotice>
+              </div>
             )}
           </div>
         )}
@@ -838,6 +853,68 @@ export function WriteCardPage() {
           </div>
         )}
       </div>
+
+      {/*
+       * 写卡是不可撤销的破坏性操作，必须有二次确认。
+       * 用原生 <dialog>：焦点陷阱、Esc、backdrop 都由浏览器负责，
+       * 不引 Radix / 组件库（为一个弹窗加 200 个依赖不划算）。
+       */}
+      <dialog
+        ref={confirmRef}
+        onClose={() => setConfirmOpen(false)}
+        onCancel={() => setConfirmOpen(false)}
+        aria-labelledby="write-confirm-title"
+        className="w-full"
+      >
+        <div className="p-5 space-y-4">
+          <h2 id="write-confirm-title" className="text-base font-semibold text-[var(--text)]">
+            写入这张卡？
+          </h2>
+
+          <dl className="space-y-1.5 text-xs">
+            <div className="flex justify-between gap-4">
+              <dt className="text-[var(--text-muted)]">通道</dt>
+              <dd className="text-[var(--text-dim)] font-mono">
+                {channel === 'normal' ? '普通（按扇区认证写入）' : channel === 'gen1a' ? 'Gen1A 整卡克隆' : 'Gen2 整卡克隆'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-[var(--text-muted)]">将写入</dt>
+              <dd className="text-[var(--text-dim)] font-mono tabular-nums">
+                {channel === 'normal' ? `${totalWrites} 块 / ${coveredSectors} 个扇区` : `${rawOps.length} 块（含扇区 trailer）`}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-[var(--text-muted)]">扇区 trailer</dt>
+              <dd className="text-[var(--text-dim)] font-mono">
+                {channel === 'normal' ? (writeTrailer ? '会写（KeyA/KeyB 与访问位一起替换）' : '不写') : '会写'}
+              </dd>
+            </div>
+          </dl>
+
+          <InlineNotice tone="warn">
+            目标卡上这些块原有的数据会被覆盖，写完撤不回来。确认卡片放稳、型号对得上再继续。
+          </InlineNotice>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button"
+              onClick={() => setConfirmOpen(false)}
+              className="px-4 py-2 rounded-lg border border-[var(--border)] text-sm text-[var(--text-dim)] hover:bg-[var(--bg-elevated)] transition-colors"
+            >
+              取消
+            </button>
+            <button type="button"
+              onClick={() => {
+                setConfirmOpen(false)
+                void handleWrite()
+              }}
+              className="px-4 py-2 rounded-lg bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--accent)]/40 text-sm font-semibold hover:bg-[var(--accent)]/30 transition-colors"
+            >
+              确认写入
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   )
 }

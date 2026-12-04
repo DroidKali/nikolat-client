@@ -36,3 +36,7 @@ scripts/bench-wasm.cjs
 *.njsproj
 *.sln
 *.sw?
+
+# Impeccable（设计技能）装在本机用，2.4MB 的 skill 树不入库；
+# 换机器时重跑 `npx impeccable install --providers=claude --scope=project` 即可。
+.claude/
