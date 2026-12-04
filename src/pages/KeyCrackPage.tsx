@@ -108,23 +108,18 @@ export function KeyCrackPage() {
           addLog(mkLog('success', '检测到 Gen1a 魔术卡（UID 可写 / 有后门）：读写不需要密钥'))
           try { await device.unlockGen1a() } catch { /* 读命令可能自带后门 */ }
           const total = tagInfo.sectorCount
-          for (let s = 0; s < total; s++) {
-            if (abortRef.current) break
-            setInProgress(new Set([s]))
-            const trailer = sectorToBlock(s) + blocksInSector(s) - 1
-            try {
-              const raw = (await device.gen1aReadBlock(trailer)).toLowerCase()
-              if (raw.length !== 32) {
-                addLog(mkLog('warn', `S${s.toString().padStart(2, '0')} trailer 返回 ${raw.length} 字符，跳过（${raw.slice(0, 40)}）`))
-                continue
-              }
-              const ka = raw.slice(0, 12)
-              const kb = raw.slice(20, 32)
-              if (ka !== '000000000000') fchkResult[s].keyA = ka
-              if (kb !== '000000000000') fchkResult[s].keyB = kb
-            } catch {
-              // 单个扇区读不出来不影响其他扇区
-            }
+
+          // 0x49 批量读整卡（一次 16 块，响应前 2 字节是成功位图），
+          // 再逐个扇区从 trailer 里取 KeyA/KeyB。逐块 0x48 那条格式没有参照。
+          const totalBlocks = total <= 32 ? total * 4 : 256
+          const flat = await device.gen1aReadAll(totalBlocks)
+          for (let s2 = 0; s2 < total; s2++) {
+            const t = flat[sectorToBlock(s2) + blocksInSector(s2) - 1]
+            if (!t || t.length !== 32) continue
+            const ka = t.slice(0, 12)
+            const kb = t.slice(20, 32)
+            if (ka !== '000000000000') fchkResult[s2].keyA = ka
+            if (kb !== '000000000000') fchkResult[s2].keyB = kb
           }
           setInProgress(new Set())
           setKeyMap({ ...fchkResult })

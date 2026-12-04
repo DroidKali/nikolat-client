@@ -11,6 +11,7 @@ import {
   cmdRF08sCheck, cmdRF08sNestedRecovery,
   cmdReadKeyBByKeyA,
   cmdGen1aReadBlock, cmdGen1aWriteBlock, cmdUnlockGen1a,
+  cmdGen1aReadBlocks, cmdGen1aWriteBlocks,
   cmdGdmTestValid, cmdGdmReadBlock, cmdGdmWriteBlock,
   cmdReadLF, cmdWriteT55xx, cmdWrite82xx,
   STATUS, statusName,
@@ -210,6 +211,13 @@ export class NfcDevice {
     if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
       throw new Error(`Read block ${block} failed: 0x${resp.status.toString(16)}`)
     }
+    // 0x45/0x48/0x49 系列在数据前带 2 字节成功位图。单块读如果也带，就是 18 字节；
+    // 之前一律按 16 字节返回，遇到带头的情况会多出 4 个 hex 字符，下游按 32 字符
+    // 校验就整块丢掉了。
+    if (resp.data.length >= 18) {
+      if ((resp.data[0] & 1) === 0) throw new Error(`Read block ${block} failed: bitmap says unreadable`)
+      return bytes2hex(resp.data.slice(2, 18))
+    }
     return bytes2hex(resp.data)
   }
 
@@ -263,25 +271,53 @@ export class NfcDevice {
     return result
   }
 
+  /**
+   * 读整个扇区：0x45 一次拿完，不再逐块 0x44 往返。
+   *
+   * 响应 = [2 字节成功位图][16 字节 × 块数]，位图按**扇区内**块序号排列
+   * （小程序 E(data, idx) 就是这么读的）。原来逐块读有四个代价：4 倍往返、
+   * 慢 4 倍、读不出来的块只能全 0 填、而且 0x44 响应格式在小程序里从未被使用，
+   * 等于没有参照物。
+   */
   async readSector(
     sector: number, keyA: string | null, keyB: string | null,
   ): Promise<string[]> {
-    const numBlocks = blocksInSector(sector)
-    const blocks: string[] = []
-    const baseBlock = sectorToBlock(sector)
     if (!keyA && !keyB) throw new Error(`No key for sector ${sector}`)
-    for (let i = 0; i < numBlocks; i++) {
-      const block = baseBlock + i
-      let data: string | null = null
-      if (keyA) {
-        try { data = await this.readBlock(block, 'A', keyA) } catch { /* try B */ }
+    const numBlocks = blocksInSector(sector)
+
+    const bmp = new Uint8Array(2)
+    for (let i = 0; i < numBlocks; i++) bmp[(i >> 3) & 1] |= 1 << (i & 7)
+
+    const attempts: { type: KeyType; key: string }[] = []
+    if (keyA) attempts.push({ type: 'A', key: keyA })
+    if (keyB) attempts.push({ type: 'B', key: keyB })
+
+    let lastErr: unknown
+    for (const a of attempts) {
+      try {
+        const resp = await this.ble.sendCommand(
+          cmdReadMfNBlock(sector, a.type === 'A' ? KEY_TYPE_A : KEY_TYPE_B, hex2bytes(a.key), bmp),
+          5000,
+        )
+        if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
+          throw new Error(`status 0x${resp.status.toString(16)}`)
+        }
+        if (resp.data.length < 2 + numBlocks * 16) {
+          throw new Error(`响应只有 ${resp.data.length} 字节，期望 ${2 + numBlocks * 16}`)
+        }
+        const out: string[] = []
+        for (let i = 0; i < numBlocks; i++) {
+          const ok = ((resp.data[i >> 3] >> (i & 7)) & 1) === 1
+          out.push(ok
+            ? bytes2hex(resp.data.slice(2 + i * 16, 2 + i * 16 + 16))
+            : '00000000000000000000000000000000')
+        }
+        return out
+      } catch (e) {
+        lastErr = e
       }
-      if (!data && keyB) {
-        data = await this.readBlock(block, 'B', keyB)
-      }
-      blocks.push(data ?? '00000000000000000000000000000000')
     }
-    return blocks
+    throw new Error(`读扇区 ${sector} 失败：${lastErr instanceof Error ? lastErr.message : '未知'}`)
   }
 
   async readAllSectors(keys: KeyMap): Promise<string[][]> {
@@ -490,6 +526,49 @@ export class NfcDevice {
       throw new Error(`Gen1A read block ${block} failed`)
     }
     return bytes2hex(resp.data)
+  }
+
+  /**
+   * Gen1a 整卡读取：0x49 批量，一次 16 块，响应前 2 字节是成功位图。
+   * 小程序走的就是这条（requestRDBLMoreGen1ATag(f, 16, ...)，按 max_block+1 循环）。
+   * 返回 null 表示该块被位图标记为读取失败 —— 不再用全 0 冒充数据。
+   */
+  async gen1aReadAll(totalBlocks: number): Promise<(string | null)[]> {
+    const out: (string | null)[] = new Array(totalBlocks).fill(null)
+    for (let start = 0; start < totalBlocks; start += 16) {
+      const count = Math.min(16, totalBlocks - start)
+      const resp = await this.ble.sendCommand(cmdGen1aReadBlocks(start, count), 6000)
+      if (resp.status !== STATUS.HF_TAG_OK || !resp.data || resp.data.length < 2) {
+        throw new Error(`Gen1A 批量读 ${start} 失败: 0x${resp.status.toString(16)}`)
+      }
+      for (let i = 0; i < count; i++) {
+        const ok = ((resp.data[i >> 3] >> (i & 7)) & 1) === 1
+        const off = 2 + i * 16
+        out[start + i] = ok && resp.data.length >= off + 16
+          ? bytes2hex(resp.data.slice(off, off + 16))
+          : null
+      }
+    }
+    return out
+  }
+
+  /** Gen1a 批量写：0x51，一次 16 块。返回写入失败的绝对块号。 */
+  async gen1aWriteAll(startBlock: number, datas: string[]): Promise<number[]> {
+    const failed: number[] = []
+    for (let i = 0; i < datas.length; i += 16) {
+      const batch = datas.slice(i, i + 16)
+      const resp = await this.ble.sendCommand(
+        cmdGen1aWriteBlocks(startBlock + i, batch.map(hex2bytes)), 6000,
+      )
+      if (resp.status !== STATUS.HF_TAG_OK || !resp.data) {
+        throw new Error(`Gen1A 批量写 ${startBlock + i} 失败: 0x${resp.status.toString(16)}`)
+      }
+      for (let k = 0; k < batch.length; k++) {
+        const ok = ((resp.data[k >> 3] ?? 0) >> (k & 7) & 1) === 1
+        if (!ok) failed.push(startBlock + i + k)
+      }
+    }
+    return failed
   }
 
   async gen1aWriteBlock(block: number, data: string): Promise<void> {

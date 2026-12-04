@@ -377,6 +377,34 @@ export function cmdGen1aReadBlock(block: number): { cmd: number; data: Uint8Arra
   return { cmd: CMD.READ_GEN1A_1_BLOCK, data: new Uint8Array([block]) }
 }
 
+/**
+ * 0x49：Gen1a 批量读。
+ * 载荷 [起始块号, 块数]，响应 = [2 字节成功位图][每块 16 字节]。
+ *
+ * 这是小程序实际使用的那条（app-service.js: requestRDBLMoreGen1ATag(f, 16, ...)）。
+ * 0x48 单块读在小程序里一次都没被调用过，响应格式无法从源码确认 —— 所以别用。
+ */
+export function cmdGen1aReadBlocks(
+  startBlock: number, count: number,
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(2)
+  data[0] = startBlock
+  data[1] = count
+  return { cmd: CMD.READ_GEN1A_N_BLOCK, data }
+}
+
+/**
+ * 0x51：Gen1a 批量写。载荷 [起始块号, data16 × n]，响应同样是 2 字节成功位图。
+ */
+export function cmdGen1aWriteBlocks(
+  startBlock: number, datas: Uint8Array[],
+): { cmd: number; data: Uint8Array } {
+  const data = new Uint8Array(1 + datas.length * 16)
+  data[0] = startBlock
+  datas.forEach((d, i) => data.set(d.slice(0, 16), 1 + i * 16))
+  return { cmd: CMD.WRITE_GEN1A_N_BLOCK, data }
+}
+
 export function cmdGen1aWriteBlock(block: number, blockData: Uint8Array): { cmd: number; data: Uint8Array } {
   const data = new Uint8Array(1 + blockData.length)
   data[0] = block

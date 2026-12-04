@@ -91,22 +91,27 @@ export function ReadCardPage() {
       const sectorData: string[][] = []
 
       if (gen1a) {
-        // 0x52 解锁一次再读。写卡页也是这个顺序，魔术卡的后门需要先开。
-        try { await device.unlockGen1a() } catch { /* 有的固件读命令自己会开后门 */ }
+        // 0x52 解锁一次，然后 0x49 批量读（一次 16 块）。
+        // 之前用 0x48 逐块读、还要求响应正好 32 hex —— 那条命令小程序从未使用，
+        // 格式没有参照，而且响应带 2 字节位图头时会被长度检查全部丢掉。
+        try { await device.unlockGen1a() } catch { /* 部分固件读命令自带后门 */ }
+        const totalBlocks = sc <= 32 ? sc * 4 : 256
+        setProgress(5)
+        const flat = await device.gen1aReadAll(totalBlocks)
+
+        let failed = 0
         for (let s = 0; s < sc; s++) {
-          setProgress(Math.round(((s + 1) / sc) * 100))
+          setProgress(5 + Math.round(((s + 1) / sc) * 95))
           const base = sectorToBlock(s)
           const n = blocksInSector(s)
           const blocks: string[] = []
-          for (let b = 0; b < n; b++) {
-            try {
-              blocks.push((await device.gen1aReadBlock(base + b)).toLowerCase())
-            } catch {
-              blocks.push('')
-            }
+          for (let i = 0; i < n; i++) {
+            const v = flat[base + i]
+            if (v) blocks.push(v)
+            else { blocks.push('00000000000000000000000000000000'); failed++ }
           }
-          // trailer 里就写着 KeyA / KeyB，顺手填进 keyMap，后面保存/写卡能直接用
-          const trailer = blocks[n - 1]
+          // trailer 里就写着 KeyA / KeyB，顺手填进 keyMap
+          const trailer = flat[base + n - 1]
           if (trailer && trailer.length === 32) {
             const ka = trailer.slice(0, 12)
             const kb = trailer.slice(20, 32)
@@ -117,6 +122,7 @@ export function ReadCardPage() {
           }
           sectorData[s] = blocks
         }
+        if (failed > 0) setError(`有 ${failed} 块读取失败，已用全 0 填充（位图标记为未读到）`)
         setKeys({ ...keyMap })
       } else {
         if (!anyKey) {

@@ -353,9 +353,13 @@ export function WriteCardPage() {
         if (channel === 'gen1a') {
           const unlocked = await device.unlockGen1a()
           if (!unlocked) throw new Error('Gen1A 解锁失败，非魔术卡？')
-          for (let i = 0; i < rawOps.length; i++) {
-            setProgress(Math.round(((i + 1) / rawOps.length) * 100))
-            await device.gen1aWriteBlock(rawOps[i].block, rawOps[i].data)
+          // 0x51 批量写（一次 16 块），响应带 2 字节位图 —— 逐块 0x50 要 N 次往返，
+          // 而且拿不到"哪一块没写进去"的逐块结果。
+          setProgress(10)
+          const failed = await device.gen1aWriteAll(0, rawOps.map(o => o.data))
+          setProgress(100)
+          if (failed.length > 0) {
+            throw new Error(`Gen1A 写入有 ${failed.length} 块失败：${failed.slice(0, 8).join(', ')}`)
           }
         } else {
           const valid = await device.gdmTestValid()
