@@ -553,10 +553,27 @@ export class NfcDevice {
     return out
   }
 
-  /** Gen1a 批量写：0x51，一次 16 块。返回写入失败的绝对块号。 */
+  /**
+   * Gen1a 整卡写：0x51，一次 16 块。返回写入失败的绝对块号。
+   *
+   * 块 0 必须单独用 0x50 写：0x51 的起始块号传 0 时固件直接回 PAR_ERR(0x60)，
+   * 因为 0 号块是厂商块，走的是另一条校验路径。小程序的写法也一样 ——
+   * `requestWRBLOnceGen1ATag(0, e[0])` 先单写 0，然后 `e.slice(s, s+16)` 从 1 开始批量。
+   */
   async gen1aWriteAll(startBlock: number, datas: string[]): Promise<number[]> {
     const failed: number[] = []
-    for (let i = 0; i < datas.length; i += 16) {
+    let i = 0
+
+    if (startBlock === 0 && datas.length > 0) {
+      try {
+        await this.gen1aWriteBlock(0, datas[0])
+      } catch {
+        failed.push(0)
+      }
+      i = 1
+    }
+
+    for (; i < datas.length; i += 16) {
       const batch = datas.slice(i, i + 16)
       const resp = await this.ble.sendCommand(
         cmdGen1aWriteBlocks(startBlock + i, batch.map(hex2bytes)), 6000,
