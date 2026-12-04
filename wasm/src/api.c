@@ -127,6 +127,119 @@ uint32_t nested_key_lo(int idx) {
 }
 
 // ============================================================
+// darkside：PM3 的 nonce2key / lfsr_common_prefix
+//
+// 这里不能用 mfkey32 顶替，原因是数据本身不一样：
+//   - darkside 的 ar 是固件**自己编出来试探的**（armsrc/iso14443a.c 里
+//     mf_nr_ar[4..7] 随奇偶位一起变），并不是一张真实认证的应答；
+//   - nr 的低 3 位被强制清零（nonce2key 里再 &= 0xFFFFFF1F 是对的）；
+//   - 真正可用的信息是 8 组 par / ks 半字节（每轮只泄露 4 bit keystream）。
+// 只有 lfsr_common_prefix 能吃这种残缺输入。mfkey32 需要完整的
+// ar = ks2 ^ prng(nt,64)，喂给它只会得到垃圾或干脆没有候选 —— 这正是
+// 之前「darkside 算出来的密钥认证永远不通过」的原因。
+//
+// 对照：
+//   proxmark3/common/crapto1/crapto1.c        lfsr_common_prefix()
+//   proxmark3/tools/mfc/card_only/nonce2key.c nonce2key()
+//
+// 自检向量就取 nonce2key.c 里那条官方示例：
+//   uid=92c0456b nt=73294ab7 nr=0 ar=0
+//   par=a3fbfb537343eb7b ks=070608090e060a02  → ffffffffffff
+// ============================================================
+#define DS_MAX_KEYS (1 << 18)
+static uint64_t ds_buf[DS_MAX_KEYS];
+static int ds_count = 0;
+
+EMSCRIPTEN_KEEPALIVE
+int darkside_recover(uint32_t uid, uint32_t nt, uint32_t nr, uint32_t ar,
+                     const uint8_t *par_bytes, const uint8_t *ks_bytes) {
+    ds_count = 0;
+
+    // 固件只给了 28 位确定的 reader nonce（低 3 位用来一轮轮试奇偶），
+    // 上游 nonce2key 同样先清掉这 3 位。
+    nr &= 0xFFFFFF1F;
+
+    // 8 字节按大端拼成 64 位，与 bytes_to_num() 一致
+    uint64_t par_info = 0, ks_info = 0;
+    for (int i = 0; i < 8; i++) {
+        par_info = (par_info << 8) | par_bytes[i];
+        ks_info = (ks_info << 8) | ks_bytes[i];
+    }
+
+    uint8_t ks3x[8];
+    uint8_t par[8][8];
+    for (uint32_t pos = 0; pos < 8; pos++) {
+        ks3x[7 - pos] = (uint8_t)((ks_info >> (pos * 8)) & 0x0F);
+        uint8_t bt = (uint8_t)((par_info >> (pos * 8)) & 0xFF);
+        for (int i = 0; i < 8; i++) {
+            par[7 - pos][i] = (bt >> i) & 1;
+        }
+    }
+
+    // par_info == 0 时走 no_par 分支：候选会非常多，调用方必须跨轮求交集
+    struct Crypto1State *states = lfsr_common_prefix(nr, ar, ks3x, par, (par_info == 0));
+    if (!states) return 0;
+
+    for (struct Crypto1State *p = states;
+         (p->odd | p->even) != 0 && ds_count < DS_MAX_KEYS; p++) {
+        lfsr_rollback_word(p, uid ^ nt, 0);
+        crypto1_get_lfsr(p, &ds_buf[ds_count++]);
+    }
+
+    free(states);
+    return ds_count;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t darkside_key_hi(int idx) {
+    if (idx < 0 || idx >= ds_count) return 0;
+    return (uint32_t)(ds_buf[idx] >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t darkside_key_lo(int idx) {
+    if (idx < 0 || idx >= ds_count) return 0;
+    return (uint32_t)(ds_buf[idx] & 0xFFFFFFFF);
+}
+
+// ============================================================
+// nested 双 nonce 版本：PM3 的 lfsr_recovery32_dual
+//
+// 上游 mf_nested() 一次拿两组 (nt, ks) 直接 dual 恢复，交集在恢复过程中就
+// 做掉了，候选从 ~2^18 掉到 ~2^12，也省掉 JS 侧两个大 Set 的求交。
+// 这是 PM3 的原路径（client/src/mifare/mifarehost.c: nested_recover_keys）。
+// ============================================================
+EMSCRIPTEN_KEEPALIVE
+int nested_recover_dual(uint32_t uid,
+                        uint32_t nt1, uint32_t nt1_enc,
+                        uint32_t nt2, uint32_t nt2_enc) {
+    nested_count = 0;
+
+    uint32_t ks1 = nt1 ^ nt1_enc;
+    uint32_t ks2 = nt2 ^ nt2_enc;
+    uint32_t in1 = nt1 ^ uid;
+    uint32_t in2 = nt2 ^ uid;
+    if (ks1 == ks2 || in1 == in2) return 0;   // 同一组 nonce，没有交集可算
+
+    struct Crypto1State *rev = lfsr_recovery32_dual(ks1, in1, ks2, in2);
+    if (!rev) return 0;
+
+    struct Crypto1State *start = rev;
+    while ((rev->odd != 0 || rev->even != 0) && nested_count < NESTED_BUF_SIZE) {
+        lfsr_rollback_word(rev, in1, 0);
+        uint64_t lfsr = 0;
+        crypto1_get_lfsr(rev, &lfsr);
+        if (lfsr != 0) {
+            nested_buf[nested_count++] = lfsr;
+        }
+        rev++;
+    }
+
+    free(start);
+    return nested_count;
+}
+
+// ============================================================
 // crapto1_recover32: Low-level lfsr_recovery32 wrapper
 // Returns array of candidate keys, count in out_count
 // ============================================================

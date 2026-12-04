@@ -21,8 +21,16 @@ interface CryptoWasmModule {
   _get_recovered_key_hi: (idx: number) => number
   _get_recovered_key_lo: (idx: number) => number
   _nested_recover: (uid: number, nt: number, ntEnc: number) => number
+  _nested_recover_dual: (
+    uid: number, nt1: number, nt1Enc: number, nt2: number, nt2Enc: number,
+  ) => number
   _nested_key_hi: (idx: number) => number
   _nested_key_lo: (idx: number) => number
+  _darkside_recover: (
+    uid: number, nt: number, nr: number, ar: number, parPtr: number, ksPtr: number,
+  ) => number
+  _darkside_key_hi: (idx: number) => number
+  _darkside_key_lo: (idx: number) => number
   _prng_succ: (x: number, n: number) => number
   _prng_validate: (nonce: number) => number
   _nonce_dist: (from: number, to: number) => number
@@ -291,6 +299,69 @@ export async function wasmNestedRecover(uid: number, nt: number, ntEnc: number):
   for (let i = 0; i < count; i++) {
     const hi = mod._nested_key_hi(i) >>> 0
     const lo = mod._nested_key_lo(i) >>> 0
+    keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
+  }
+  return keys
+}
+
+/**
+ * nested 双 nonce 版本 —— PM3 的 lfsr_recovery32_dual。
+ *
+ * 上游 mf_nested() 一次拿两组 (nt, ks) 就做交集，候选从 ~2^18 掉到个位数
+ * （本地实测：单组 38653 个，dual 直接 1 个）。JS 侧两个大 Set 求交既慢又吃内存，
+ * 没必要重复做一遍。
+ */
+export async function wasmNestedRecoverDual(
+  uid: number, nt1: number, nt1Enc: number, nt2: number, nt2Enc: number,
+): Promise<string[]> {
+  requireC('nested_recover_dual')
+  const mod = await getModule()
+  const count = mod._nested_recover_dual(
+    uid >>> 0, nt1 >>> 0, nt1Enc >>> 0, nt2 >>> 0, nt2Enc >>> 0,
+  )
+
+  const keys: string[] = []
+  for (let i = 0; i < count; i++) {
+    const hi = mod._nested_key_hi(i) >>> 0
+    const lo = mod._nested_key_lo(i) >>> 0
+    keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
+  }
+  return keys
+}
+
+/**
+ * darkside：PM3 的 nonce2key / lfsr_common_prefix。
+ *
+ * 注意这里收的是 par(8) 和 ks(8) 两段原始字节，不是「一次认证的 nr/ar」。
+ * darkside 的 ar 是固件自己编出来试探的，nr 的低 3 位也被清零，只有 8 组
+ * par/ks 半字节是真实信息 —— 这也正是 mfkey32 不能用在这里的原因。
+ *
+ * 单轮通常给几个候选；par 全 0 的「怪卡」会给上万条，调用方要跨轮求交集。
+ */
+export async function wasmDarksideRecover(
+  uid: number, nt: number, nr: number, ar: number,
+  par: Uint8Array, ks: Uint8Array,
+): Promise<string[]> {
+  requireC('darkside_recover')
+  const mod = await getModule()
+
+  const parPtr = mod._malloc(8)
+  const ksPtr = mod._malloc(8)
+  mod.HEAPU8.set(par.subarray(0, 8), parPtr)
+  mod.HEAPU8.set(ks.subarray(0, 8), ksPtr)
+
+  let count = 0
+  try {
+    count = mod._darkside_recover(uid >>> 0, nt >>> 0, nr >>> 0, ar >>> 0, parPtr, ksPtr)
+  } finally {
+    mod._free(parPtr)
+    mod._free(ksPtr)
+  }
+
+  const keys: string[] = []
+  for (let i = 0; i < count; i++) {
+    const hi = mod._darkside_key_hi(i) >>> 0
+    const lo = mod._darkside_key_lo(i) >>> 0
     keys.push(toKeyHex((BigInt(hi & 0xffff) << 32n) | BigInt(lo)))
   }
   return keys

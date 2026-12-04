@@ -17,6 +17,32 @@ import {
 } from '@/lib/protocol/parser'
 import { STATUS, statusName } from '@/lib/protocol/commands'
 import { blocksInSector, sectorToBlock } from '@/lib/protocol/mifare'
+import type { NfcDevice } from '@/lib/ble/device'
+
+/**
+ * 在一堆候选里找出真正能通过认证的那一把。
+ *
+ * darkside / nested 给的都只是「数学上成立的候选」，可能不止一个。PM3 同样是
+ * 逐个 mf_check_keys()，第一个通过的就是答案。不认证就直接写进 keyMap 是危险
+ * 的 —— 那把钥匙接下来会被拿去写卡。
+ *
+ * 上限 16 条：正常情况候选只有个位数，多到 16 条以上说明数据本身有问题，
+ * 与其在这里磨时间，不如把「候选太多」这个事实报给用户。
+ */
+async function firstWorkingKey(
+  dev: NfcDevice, sector: number, keyType: number, candidates: string[],
+): Promise<string | null> {
+  for (const cand of candidates.slice(0, 16)) {
+    try {
+      const chk = await dev.checkAllKeys([sector], [cand])
+      const ok = keyType === 0x60 ? chk[sector]?.keyA : chk[sector]?.keyB
+      if (ok) return ok
+    } catch {
+      // 单条认证失败不影响下一条
+    }
+  }
+  return null
+}
 
 const attackOptions = [
   { value: 'auto', label: '自动' },
@@ -275,38 +301,30 @@ export function KeyCrackPage() {
             if (dsData.cores.length >= 2) break
           }
 
-          if (!unsupported && dsData.cores.length < 2) {
-            addLog(mkLog('error', `Darkside: ${DS_MAX_ROUNDS} 轮只采到 ${dsData.cores.length} 组有效 nonce，不够解算（需要 2 组）`))
+          if (!unsupported && dsData.cores.length === 0) {
+            addLog(mkLog('error', `Darkside: ${DS_MAX_ROUNDS} 轮一组有效 par/ks 都没采到`))
             addLog(mkLog('info', 'darkside 靠运气命中，可以多点几次；如果每轮都是 32/34，那就是卡本身不支持'))
-          } else if (dsData.cores.length >= 2) {
-            addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 nonce)...`))
+          } else if (dsData.cores.length > 0) {
+            addLog(mkLog('info', `求解 Darkside (${dsData.cores.length} 组 par/ks)...`))
             const result = await solverRef.current.solve({ type: 'darkside', data: dsData })
-            if (result.keys.length > 0) {
-              const recovered = result.keys[0]
-              addLog(mkLog('success', `Darkside 恢复密钥: ${recovered} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
-              beep('ok')
+            if (result.keys.length === 0) {
+              addLog(mkLog('error', 'Darkside: 这组 par/ks 解不出密钥（约 25% 的轮次天然无解，再采一轮即可）'))
+            } else {
+              // nonce2key 给的是候选集合，不是唯一解：数学上每个都成立，
+              // 只有拿去认证才能确定是哪一把（PM3 的 darkside 也是这么筛的）。
+              addLog(mkLog('info', `候选 ${result.keys.length} 个（${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'}），逐条认证...`))
+              const recovered = await firstWorkingKey(device, 0, 0x60, result.keys)
 
-              // 先认证一次再往下走。darkside 的结论是数学推导，但接下来的 nested
-              // 完全依赖它；花一次认证换「31 个扇区不会全部白跑」很值。
-              // 小程序拿到密钥后也是先 X(verify) 再继续 nested。
-              let verified = false
-              try {
-                const chk = await device.checkAllKeys([0], [recovered])
-                verified = !!chk[0]?.keyA
-              } catch {
-                verified = false
-              }
-
-              if (verified) {
+              if (recovered) {
+                beep('ok')
+                addLog(mkLog('success', `Darkside 恢复并认证通过: ${recovered}`))
                 fchkResult = { ...fchkResult, 0: { ...fchkResult[0], keyA: recovered } }
                 knownSector = 0
                 setKeyMap(prev => ({ ...prev, 0: { ...prev[0], keyA: recovered } }))
                 addLog(mkLog('success', 'S00 Key A 认证通过，继续解其余扇区...'))
               } else {
-                addLog(mkLog('error', 'Darkside 算出的密钥认证不通过，已停止 —— 不拿未验证的密钥往下走'))
+                addLog(mkLog('error', `Darkside 算出的 ${result.keys.length} 个候选全部认证不通过，已停止 —— 不拿未验证的密钥往下走`))
               }
-            } else {
-              addLog(mkLog('error', 'Darkside: 采到的 nonce 解不出密钥'))
             }
           }
 
@@ -401,13 +419,13 @@ export function KeyCrackPage() {
         try {
           const srcKeyBytes = hex2bytes(srcKey)
           const nonceType = await device.detectNonceType(
-            knownSector * 4, srcType, srcKeyBytes,
+            sectorToBlock(knownSector), srcType, srcKeyBytes,
           )
           addLog(mkLog('info', `Nonce 类型: ${nonceType}`))
 
           if (nonceType === 'weak') {
             addLog(mkLog('info', '启动 Nested 攻击...'))
-            const distResp = await device.collectNestedDist(knownSector * 4, srcType, srcKeyBytes)
+            const distResp = await device.collectNestedDist(sectorToBlock(knownSector), srcType, srcKeyBytes)
             const distParsed = distResp.data ? parseNestedDist(distResp.data) : null
             if (!distParsed) {
               addLog(mkLog('error', '无法检测 nonce 距离'))
@@ -422,14 +440,14 @@ export function KeyCrackPage() {
             for (const ms of missingSectors) {
               if (abortRef.current) break
               setInProgress(new Set([ms]))
-              const targetBlock = ms * 4
+              const targetBlock = sectorToBlock(ms)
 
               for (const kt of [0x60, 0x61] as const) {
                 const keyField = kt === 0x60 ? 'keyA' : 'keyB'
                 if (updatedKeys[ms][keyField]) continue
 
                 try {
-                  const resp = await device.collectNestedNt(knownSector * 4, srcType, srcKeyBytes, targetBlock, kt)
+                  const resp = await device.collectNestedNt(sectorToBlock(knownSector), srcType, srcKeyBytes, targetBlock, kt)
                   if (!resp.data || resp.data.length < 9) continue
                   const parsed = parseNestedNt(resp.data)
                   const nestedData: NestedData = {
@@ -440,16 +458,24 @@ export function KeyCrackPage() {
                     cores: parsed.nonces,
                   }
                   const result = await solverRef.current.solve({ type: 'nested', data: nestedData })
-                  if (result.keys.length === 1) {
-                    updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: result.keys[0] }
-                    setKeyMap({ ...updatedKeys })
-                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
-                  } else if (result.keys.length > 1) {
-                    // 单组 nonce 只能压到 2^18 量级，多组交集才算数。
-                    // 这里绝不能拿 keys[0] 当真 —— 那只是候选之一。
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys.length} 个候选，无法唯一确定（多采几组 nonce）`))
+                  const label = `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}`
+                  if (result.keys.length === 0) {
+                    addLog(mkLog('warn', `${label}: 未找到`))
+                  } else if (result.keys.length > 16) {
+                    // 设备这次只给了一组 nonce：单组数学上只能压到 2^18 量级，
+                    // 逐条认证没有意义。要的是第二组——重试一次通常就有了。
+                    addLog(mkLog('warn', `${label}: 只有一组 nonce，候选 ${result.keys.length} 个无法收敛，重试该扇区`))
                   } else {
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
+                    // 候选可能不止一个（数学上都成立），必须认证一次才算数 ——
+                    // PM3 的 mf_nested() 也是逐个 mf_check_keys() 后才报成功
+                    const verified = await firstWorkingKey(device, ms, kt, result.keys)
+                    if (verified) {
+                      updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: verified }
+                      setKeyMap({ ...updatedKeys })
+                      addLog(mkLog('success', `${label}: ${verified} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'} · ${result.keys.length} 候选)`))
+                    } else {
+                      addLog(mkLog('warn', `${label}: ${result.keys.length} 个候选全部认证不通过（数据有问题，或这把 key 不属于该扇区）`))
+                    }
                   }
                 } catch {
                   addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: nested 失败`))
@@ -464,14 +490,14 @@ export function KeyCrackPage() {
             for (const ms of missingSectors) {
               if (abortRef.current) break
               setInProgress(new Set([ms]))
-              const targetBlock = ms * 4
+              const targetBlock = sectorToBlock(ms)
 
               for (const kt of [0x60, 0x61] as const) {
                 const keyField = kt === 0x60 ? 'keyA' : 'keyB'
                 if (updatedKeys[ms][keyField]) continue
 
                 try {
-                  const resp = await device.collectStaticNestedNt(knownSector * 4, srcType, srcKeyBytes, targetBlock, kt)
+                  const resp = await device.collectStaticNestedNt(sectorToBlock(knownSector), srcType, srcKeyBytes, targetBlock, kt)
                   if (!resp.data || resp.data.length < 12) continue
                   const parsed = parseStaticNestedNt(resp.data)
                   const staticData: StaticNestedData = {
@@ -481,14 +507,20 @@ export function KeyCrackPage() {
                     cores: parsed.nonces,
                   }
                   const result = await solverRef.current.solve({ type: 'staticnested', data: staticData })
-                  if (result.keys.length === 1) {
-                    updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: result.keys[0] }
-                    setKeyMap({ ...updatedKeys })
-                    addLog(mkLog('success', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys[0]} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'})`))
-                  } else if (result.keys.length > 1) {
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: ${result.keys.length} 个候选，无法唯一确定（多采几组 nonce）`))
+                  const label = `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}`
+                  if (result.keys.length === 0) {
+                    addLog(mkLog('warn', `${label}: 未找到`))
+                  } else if (result.keys.length > 16) {
+                    addLog(mkLog('warn', `${label}: 只有一组 nonce，候选 ${result.keys.length} 个无法收敛，重试该扇区`))
                   } else {
-                    addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 未找到`))
+                    const verified = await firstWorkingKey(device, ms, kt, result.keys)
+                    if (verified) {
+                      updatedKeys[ms] = { ...updatedKeys[ms], [keyField]: verified }
+                      setKeyMap({ ...updatedKeys })
+                      addLog(mkLog('success', `${label}: ${verified} (${result.elapsed.toFixed(0)}ms · ${result.engine ?? 'js'} · ${result.keys.length} 候选)`))
+                    } else {
+                      addLog(mkLog('warn', `${label}: ${result.keys.length} 个候选全部认证不通过`))
+                    }
                   }
                 } catch {
                   addLog(mkLog('warn', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: static nested 失败`))
@@ -502,7 +534,7 @@ export function KeyCrackPage() {
             for (const ms of missingSectors) {
               if (abortRef.current) break
               setInProgress(new Set([ms]))
-              const targetBlock = ms * 4
+              const targetBlock = sectorToBlock(ms)
 
               for (const kt of [0x60, 0x61] as const) {
                 const keyField = kt === 0x60 ? 'keyA' : 'keyB'
@@ -511,7 +543,7 @@ export function KeyCrackPage() {
                 try {
                   addLog(mkLog('info', `S${ms.toString().padStart(2, '0')} Key ${kt === 0x60 ? 'A' : 'B'}: 采集 nonce...`))
                   const resp = await device.collectHardNestedNonces(
-                    true, knownSector * 4, srcType, srcKeyBytes, targetBlock, kt,
+                    true, sectorToBlock(knownSector), srcType, srcKeyBytes, targetBlock, kt,
                   )
                   if (resp.data && resp.data.length > 0) {
                     const result = await solverRef.current.solve({ type: 'hardnested', data: resp.data })

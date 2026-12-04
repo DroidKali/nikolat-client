@@ -62,7 +62,11 @@ async function loadModule() {
 
 const mod = await loadModule()
 
-for (const fn of ['_crypto1_keystream', '_nested_recover', '_nested_key_hi', '_nested_key_lo', '_mfkey32']) {
+for (const fn of [
+  '_crypto1_keystream', '_nested_recover', '_nested_recover_dual',
+  '_nested_key_hi', '_nested_key_lo', '_mfkey32',
+  '_darkside_recover', '_darkside_key_hi', '_darkside_key_lo',
+]) {
   if (typeof mod[fn] !== 'function') {
     throw new Error(`crypto1.wasm 没导出 ${fn.slice(1)}：编译参数或 KEEPALIVE 掉了`)
   }
@@ -141,8 +145,80 @@ for (const c of cases) {
   )
 }
 
+// darkside：PM3 nonce2key 的官方示例（tools/mfc/card_only/nonce2key.c 头部）
+//   uid=92c0456b nt=73294ab7 par=a3fbfb537343eb7b ks=070608090e060a02
+// 用法里没给 nr/ar，工具里默认 0；用同一份源码本地编译跑出来是 ffffffffffff。
+// 这条同时钉住两件事：par/ks 的字节序，以及 lfsr_common_prefix 的回滚点。
+{
+  const uid = 0x92c0456b
+  const nt = 0x73294ab7
+  const parHex = 'a3fbfb537343eb7b'
+  const ksHex = '070608090e060a02'
+  const expect = 0xffffffffffffn
+
+  const parPtr = mod._malloc(8)
+  const ksPtr = mod._malloc(8)
+  mod.HEAPU8.set(Buffer.from(parHex, 'hex'), parPtr)
+  mod.HEAPU8.set(Buffer.from(ksHex, 'hex'), ksPtr)
+
+  const t0 = performance.now()
+  const count = mod._darkside_recover(uid, nt, 0, 0, parPtr, ksPtr)
+  const ms = performance.now() - t0
+  mod._free(parPtr)
+  mod._free(ksPtr)
+
+  let hit = false
+  const got = []
+  for (let i = 0; i < count; i++) {
+    const hi = mod._darkside_key_hi(i) >>> 0
+    const lo = mod._darkside_key_lo(i) >>> 0
+    const k = (BigInt(hi & 0xffff) << 32n) | BigInt(lo)
+    if (k === expect) hit = true
+    if (got.length < 4) got.push(hex(k))
+  }
+
+  if (!hit) failed++
+  console.log(
+    `${hit ? '✓' : '✗'} darkside uid=${hex32(uid)} nt=${hex32(nt)} ` +
+    `候选=${String(count).padStart(5)} [${got.join(' ')}] 期望含 ${hex(expect)} ${ms.toFixed(0)}ms  [PM3 nonce2key 示例]`,
+  )
+}
+
+// nested 双 nonce：PM3 的 lfsr_recovery32_dual（mf_nested 走的就是这条）
+// 用 crypto1_keystream 造两组 (nt, ks)，断言 dual 收出来就是原密钥，
+// 而且候选数远小于单组（单组是 2^18 量级，dual 应该是 1）。
+{
+  const uid = 0x12345678
+  const key = 0xa0a1a2a3a4a5n
+  const nt1 = 0x11223344
+  const nt2 = 0x55667788
+  const ks1 = mod._crypto1_keystream(key, (uid ^ nt1) >>> 0) >>> 0
+  const ks2 = mod._crypto1_keystream(key, (uid ^ nt2) >>> 0) >>> 0
+  const e1 = (nt1 ^ ks1) >>> 0
+  const e2 = (nt2 ^ ks2) >>> 0
+
+  const single = mod._nested_recover(uid, nt1, e1)
+  const t0 = performance.now()
+  const dual = mod._nested_recover_dual(uid, nt1, e1, nt2, e2)
+  const ms = performance.now() - t0
+
+  let hit = false
+  for (let i = 0; i < dual; i++) {
+    const hi = mod._nested_key_hi(i) >>> 0
+    const lo = mod._nested_key_lo(i) >>> 0
+    if (((BigInt(hi & 0xffff) << 32n) | BigInt(lo)) === key) hit = true
+  }
+
+  const good = hit && dual <= 4
+  if (!good) failed++
+  console.log(
+    `${good ? '✓' : '✗'} nested dual uid=${hex32(uid)} nt=${hex32(nt1)}/${hex32(nt2)} ` +
+    `单组候选=${single} dual 候选=${dual} ${ms.toFixed(0)}ms  [双 nonce 收干净]`,
+  )
+}
+
 if (failed) {
   console.error(`\n${failed} 项未通过 —— 实现有问题，别发布`)
   process.exit(1)
 }
-console.log(`\n${cases.length}/${cases.length} nested 用例 + mfkey32 官方向量 全部命中`)
+console.log(`\n${cases.length}/${cases.length} nested 用例 + mfkey32 / darkside / dual 向量 全部命中`)

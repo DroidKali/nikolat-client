@@ -6,7 +6,10 @@ import type { NfcDevice } from '@/lib/ble/device'
 import { wallet } from '@/lib/wallet/store'
 import type { CardDump, KeyMap, KeyType } from '@/lib/types'
 import { bytes2hex } from '@/lib/hex'
-import { sectorToBlock, blocksInSector } from '@/lib/protocol/mifare'
+import {
+  sectorToBlock, blocksInSector,
+  isBlankTrailer, sanitizeTrailerAccess, strictReadOnlyBlocks,
+} from '@/lib/protocol/mifare'
 
 type WriteChannel = 'normal' | 'gen1a' | 'gen2'
 type DataSource = 'wallet' | 'manual' | 'file'
@@ -208,10 +211,15 @@ export function WriteCardPage() {
         // 0 扇区第 0 块是厂商块（UID / BCC / SAK / ATQA），普通卡写不了。
         // 原小程序会最后单独试一次、失败也算正常；这里直接不碰，避免整个流程被打断。
         if (s === 0 && b === 0) continue
-        if (b === trailerIdx && !writeTrailer) continue
+        const isTrailer = b === trailerIdx
+        if (isTrailer && !writeTrailer) continue
         if (!blocks[b]) continue
+        // 全 0 的 trailer = 这个扇区没读出来。写下去会得到 KeyA/KeyB 全 0 且访问位
+        // 全 0，扇区当场锁死 —— 宁可少写一块，也不能把目的卡写废。
+        if (isTrailer && isBlankTrailer(blocks[b])) continue
         idxs.push(b)
-        datas.push(blocks[b])
+        // 访问位非法（含全 0）时换成出厂默认，对应 PM3 `hf mf restore` 的处理
+        datas.push(isTrailer ? sanitizeTrailerAccess(blocks[b]).hex : blocks[b])
       }
 
       if (idxs.length === 0) continue
@@ -302,9 +310,17 @@ export function WriteCardPage() {
       for (let s = 0; s < selectedDump.sectorCount; s++) {
         const base = sectorToBlock(s)
         const blocks = selectedDump.data[s] ?? []
+        const trailerIdx = blocksInSector(s) - 1
         for (let b = 0; b < blocks.length; b++) {
           if (!blocks[b]) continue
-          ops.push({ block: base + b, data: blocks[b] })
+          const isTrailer = b === trailerIdx
+          // 整卡克隆同样要躲开「没读出来的 trailer」：魔术卡写了全 0 trailer
+          // 一样会把扇区锁死（后门能读写数据块，但访问位已经是死值）
+          if (isTrailer && isBlankTrailer(blocks[b])) continue
+          ops.push({
+            block: base + b,
+            data: isTrailer ? sanitizeTrailerAccess(blocks[b]).hex : blocks[b],
+          })
         }
       }
       return ops
@@ -314,11 +330,58 @@ export function WriteCardPage() {
 
   const rawOps = useMemo(() => buildRawOps(), [buildRawOps])
 
+  /**
+   * 写之前的 trailer 体检：哪些扇区的访问位非法、哪些整块没读出来、哪些会被写成只读。
+   *
+   * 这几件事以前都是「写到一半才发现」——非法访问位会让扇区当场锁死，
+   * 全 0 trailer 会把 KeyA/KeyB 一起写成 0，等于把目的卡废掉半个扇区。
+   * 现在先算清楚，写之前就说出来。
+   */
+  const trailerAudit = useMemo(() => {
+    const zero: number[] = []
+    const fixed: number[] = []
+    const readOnly: number[] = []
+    const dump = activeDump
+    if (!dump) return { zero, fixed, readOnly }
+    for (let s = 0; s < dump.sectorCount; s++) {
+      const blocks = dump.data[s] ?? []
+      const trailer = blocks[blocksInSector(s) - 1]
+      if (!trailer) continue
+      if (isBlankTrailer(trailer)) {
+        zero.push(s)
+        continue
+      }
+      if (trailer.length < 20) continue
+      const acHex = trailer.slice(12, 20)
+      const ac = new Uint8Array(3)
+      for (let i = 0; i < 3; i++) ac[i] = parseInt(acHex.slice(i * 2, i * 2 + 2), 16)
+      if (sanitizeTrailerAccess(trailer).replaced) fixed.push(s)
+      if (strictReadOnlyBlocks(ac).length > 0) readOnly.push(s)
+    }
+    return { zero, fixed, readOnly }
+  }, [activeDump])
+
   const handleWrite = useCallback(async () => {
     if (!device?.connected) return
     setStatus('writing')
     setProgress(0)
     setErrorMsg('')
+
+    // 收尾时统一展示的提示（不阻断写入，只是别让用户以为一切正常）
+    const notes: string[] = []
+    const sectorsText = (list: number[]) =>
+      list.slice(0, 6).map((n) => `S${n.toString().padStart(2, '0')}`).join('/')
+      + (list.length > 6 ? `…（共 ${list.length} 个）` : '')
+
+    if (trailerAudit.zero.length) {
+      notes.push(`${sectorsText(trailerAudit.zero)} 的 trailer 全 0（没读出来），已跳过不写`)
+    }
+    if (trailerAudit.fixed.length) {
+      notes.push(`${sectorsText(trailerAudit.fixed)} 的访问位非法，已替换为出厂值 ${'FF078069'}`)
+    }
+    if (trailerAudit.readOnly.length) {
+      notes.push(`${sectorsText(trailerAudit.readOnly)} 写完后为只读（仅 Gen1a 魔术卡能再改）`)
+    }
 
     try {
       if (lfMode) {
@@ -475,7 +538,7 @@ export function WriteCardPage() {
       if (checked === 0 && skipped > 0) {
         // 全是跳过：多半是 access bits 禁止读，或者新密钥不可读。
         // 不报错，但也不能说「校验通过」。
-        setErrorMsg(`已写入 ${totalWrites - failedBlocks.length} 块，但 ${skipped} 块无法读回核对（访问位限制）`)
+        notes.push(`已写入 ${totalWrites - failedBlocks.length} 块，但 ${skipped} 块无法读回核对（访问位限制）`)
       }
 
       if (failedBlocks.length > 0) {
@@ -487,13 +550,14 @@ export function WriteCardPage() {
         )
       }
 
+      if (notes.length > 0) setErrorMsg(notes.join('；'))
       setProgress(100)
       setStatus('done')
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '写入失败')
       setStatus('error')
     }
-  }, [device, channel, lfMode, lfId, lfTarget, jobs, totalWrites, writeTrailer, targetKey, rawOps, source, selectedDump, activeDump])
+  }, [device, channel, lfMode, lfId, lfTarget, jobs, totalWrites, writeTrailer, targetKey, rawOps, source, selectedDump, activeDump, trailerAudit])
 
   // 能不能写，按通道分开判断。原来是 `getBlocks().length === 0 && !selectedDump`，
   // 用 and 连起来意味着「有选中的 dump 但数据是空的」时按钮仍然可点，

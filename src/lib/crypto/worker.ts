@@ -1,44 +1,64 @@
 /**
  * 密码学 worker。
  *
- * 优先走 wasm（真正的 crapto1），跑不了才回落 solver.ts 里的纯 JS 实现。
- * 回落口子必须留着：wasm 文件 404、浏览器禁用 wasm、单文件版注入失败，
- * 这些情况下整个破解功能不该直接瘫掉。
+ * 所有解算都走 wasm（真正的 crapto1）。solver.ts 现在只剩「说清楚为什么 JS
+ * 侧不做」—— 三种攻击都依赖 lfsr_recovery32 / lfsr_common_prefix，手搓一版
+ * 写错了不会报错，只会给出一把认证不过的假钥匙，那比没有更危险。
  *
- * 但「能跑但没找到密钥」和「跑不了」是两件事：前者是确定性的结论，不能
- * 拿一个手搓实现去覆盖它。所以这里用 null（不可用）和 []（没找到）区分。
+ * 所以 wasm 不可用时是**报错**，不是静默回落：用 null 表示「wasm 不可用」，
+ * [] 表示「算完了，没有」。
  */
 import type { CryptoRequest, CryptoResponse, DarksideData } from '@/lib/types'
+import { hex2bytes } from '@/lib/hex'
 import { solveDarkside, solveHardnested, solveNested, solveStaticNested } from './solver'
-import { setEngine, wasmMfkey32, wasmNestedRecover } from './wasm-loader'
-
-function toHex(key: bigint): string {
-  return (key & 0xFFFFFFFFFFFFn).toString(16).padStart(12, '0')
-}
+import {
+  setEngine, wasmDarksideRecover, wasmNestedRecover, wasmNestedRecoverDual,
+} from './wasm-loader'
 
 /**
- * Darkside 走 wasm。
- * 返回 null = wasm 不可用（该回落）；返回数组 = wasm 的确定结论（可能是空）。
+ * darkside 走 wasm —— PM3 的 nonce2key / lfsr_common_prefix。
  *
- * 用前两组 nonce：第一组反推候选，第二组交叉验证。两组的 nt 可以不同 ——
- * 真实采集里 reader 每次的 challenge 都会变，硬要求 nt 相同会把正常数据挡在外面
- * （equipter/mfkey32v2 的官方测试向量本身就是 nt0 != nt1）。
+ * 这里以前是喂 mfkey32，方向就错了：mfkey32 要的是「两次完整认证」的
+ * nr / ar，而 darkside 给的是 8 组 par + 8 个 ks 半字节，ar 还是固件自己
+ * 编出来试探的（proxmark3/armsrc/iso14443a.c）。喂错了自然永远认证不通过。
+ *
+ * 返回 null = wasm 不可用（该回落）；返回数组 = wasm 的确定结论（可能是空）。
+ * 候选是否真的属于这张卡，由调用方拿 KeyA/KeyB 各认证一次来定。
  */
 async function darksideViaWasm(data: DarksideData): Promise<string[] | null> {
   const { uid, cores } = data
-  if (cores.length < 2) return null
-
-  const [a, b] = cores
+  if (cores.length === 0) return null
 
   try {
-    const key = await wasmMfkey32(
-      uid,
-      a.ntp, a.nr, a.ar,
-      b.ntp, b.nr, b.ar,
-    )
-    // -1 是「搜完了，没有」。crapto1 的搜索是完备的，这个结论可信，
-    // 不能再用一个不完整的 JS 实现去「补」出个结果来。
-    return key === -1n ? [] : [toHex(key)]
+    const lists: string[][] = []
+    let allParityZero = true
+
+    for (const c of cores) {
+      const par = hex2bytes(c.par.padStart(16, '0'))
+      const ks = hex2bytes(c.ks1.padStart(16, '0'))
+      if (par.some((b) => b !== 0)) allParityZero = false
+      lists.push(await wasmDarksideRecover(uid, c.ntp, c.nr, c.ar, par, ks))
+    }
+
+    if (lists.length === 1) {
+      // 单轮：候选通常个位数，少量假阳性交给卡片认证来筛
+      return [...new Set(lists[0])]
+    }
+
+    // par 全 0（卡片对每次认证都回 NACK）时，no_par 分支会给上万条候选，
+    // 没法逐条认证。上游也是这么处理的：跨轮求交集，不交集就别浪费时间。
+    if (allParityZero) {
+      let acc = new Set(lists[0])
+      for (const l of lists.slice(1)) {
+        const cur = new Set(l)
+        acc = new Set([...acc].filter((k) => cur.has(k)))
+        if (acc.size <= 1) break
+      }
+      return [...acc]
+    }
+
+    // par 正常时每轮各自收敛，合并去重即可（通常 1~8 条）
+    return [...new Set(lists.flat())]
   } catch {
     return null
   }
@@ -47,14 +67,13 @@ async function darksideViaWasm(data: DarksideData): Promise<string[] | null> {
 /**
  * nested / staticnested 走 wasm。
  *
- * 单组 nonce 只能压到 2^18 量级的候选 —— 这是 lfsr_recovery32 的固有性质，
- * 不是实现缺陷。必须多组求交集才可能唯一定位，通常两组就够
- * （2^18 × 2^18 / 2^48 远小于 1）。
+ * 单组 nonce 只能压到 2^18 量级（本地实测 38653 条）—— 这是 lfsr_recovery32
+ * 的固有性质，不是实现缺陷。两组一起就能收干净：PM3 的 mf_nested() 就是这么
+ * 做的（lfsr_recovery32_dual，实测直接 1 条），交集在恢复过程内完成，
+ * 比「跑两遍 2^24 再拿两个大 Set 求交」快得多。
  *
- * 所以这里返回的可能是「一大坨候选」：调用方必须检查 length === 1 才能当作
- * 找到了密钥，否则只能当成「还需更多组」。
- *
- * null = wasm 不可用（该回落 JS）；数组 = wasm 的结论。
+ * 仍然返回数组：多组时可能还剩几个候选，调用方要么继续采，要么拿去认证。
+ * null = wasm 不可用（该回落 JS）。
  */
 async function nestedViaWasm(
   uid: number,
@@ -63,22 +82,24 @@ async function nestedViaWasm(
   if (!pairs.length) return null
 
   try {
-    let acc: Set<string> | null = null
-    for (const p of pairs) {
+    if (pairs.length === 1) {
+      return await wasmNestedRecover(uid, pairs[0].nt, pairs[0].ntEnc)
+    }
+
+    // 前两组先用 dual 收一遍
+    const dual = await wasmNestedRecoverDual(
+      uid, pairs[0].nt, pairs[0].ntEnc, pairs[1].nt, pairs[1].ntEnc,
+    )
+    if (dual.length <= 1) return dual
+
+    // 还剩下多个候选：拿后面的组继续求交，每组都能砍掉一批
+    let acc = new Set(dual)
+    for (const p of pairs.slice(2)) {
       const cur = new Set(await wasmNestedRecover(uid, p.nt, p.ntEnc))
-      if (acc === null) {
-        acc = cur
-      } else {
-        const next = new Set<string>()
-        for (const k of acc) {
-          if (cur.has(k)) next.add(k)
-        }
-        acc = next
-      }
-      // 收敛到唯一解，剩下的组不用再算
+      acc = new Set([...acc].filter((k) => cur.has(k)))
       if (acc.size <= 1) break
     }
-    return acc ? [...acc] : []
+    return [...acc]
   } catch {
     return null
   }

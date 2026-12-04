@@ -1160,10 +1160,26 @@ struct Crypto1State *lfsr_common_prefix(uint32_t pfx, uint32_t rr, uint8_t ks[8]
     odd = lfsr_prefix_ks(ks, 1);
     even = lfsr_prefix_ks(ks, 0);
 
-    s = statelist = calloc(1, (sizeof * statelist) << 24); // was << 20. Need more for no_par special attack. Enough???
-    if (!s || !odd || !even) {
-        free(statelist);
-        statelist = 0;
+    if (!odd || !even) {
+        free(odd);
+        free(even);
+        return 0;
+    }
+
+    // 上游这里固定 calloc((sizeof *statelist) << 24) —— 128 MiB，按最坏情况预留。
+    // 条目数其实有严格上界：外层 top 循环 64 次，check_pfx_parity 每次最多
+    // 前进 1 个状态，所以 n_odd * n_even * 64 + 1 就是精确上限（典型值
+    // n_odd ≈ n_even ≈ 32，即 ~64 KiB，而不是 128 MiB）。
+    // 在 wasm 里 128 MiB 是实打实的内存增长 + 清零，按上界分配。
+    // 上限仍 clamp 到 1<<24，与上游最坏情况一致。
+    size_t n_odd = 0, n_even = 0, cap;
+    while (odd[n_odd] != (uint32_t)-1) n_odd++;
+    while (even[n_even] != (uint32_t)-1) n_even++;
+    cap = n_odd * n_even * 64 + 1;
+    if (cap > ((size_t)1 << 24)) cap = (size_t)1 << 24;
+
+    s = statelist = calloc(cap, sizeof *statelist);
+    if (!statelist) {
         goto out;
     }
 
