@@ -255,7 +255,7 @@ export function ReadCardPage() {
             <button type="button"
               onClick={() => { handleRead() }}
               disabled={reading}
-              className="flex items-center gap-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[#17140f] transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="flex items-center gap-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[#141416] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {reading ? <CreditCard size={16} className="animate-pulse" /> : <Play size={16} />}
               {reading ? `${progress}%` : '全部读取'}

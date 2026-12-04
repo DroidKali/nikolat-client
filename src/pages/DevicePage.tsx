@@ -167,7 +167,7 @@ export function DevicePage() {
         <button type="button"
           onClick={() => { connect().catch(() => {}) }}
           disabled={connecting || !webBluetoothSupported}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[#17140f] transition-opacity hover:opacity-90 disabled:opacity-40"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[#141416] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {connecting ? (
             <>

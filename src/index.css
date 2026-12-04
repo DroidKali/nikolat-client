@@ -26,34 +26,34 @@
 }
 
 :root {
-  /* 地面：暖炭，不是深蓝黑 */
-  --bg-deep: #121110;
-  --bg-surface: #191816;
-  --bg-elevated: #221f1c;
+  /* 地面：中性深灰（不是蓝黑、不是暖棕）—— 仪器面板的底色 */
+  --bg-deep: #1c1c1e;
+  --bg-surface: #232326;
+  --bg-elevated: #2b2b2f;
 
-  /* 文字：骨白 / 次级 / 标签（标签也守 4.5:1） */
-  --text: #e8e3d9;
-  --text-dim: #a49d92;
-  --text-muted: #8d8578;
+  /* 文字：中性白 / 次级 / 标签 */
+  --text: #f2f2f4;
+  --text-dim: #b4b4bb;
+  --text-muted: #8e8e96;
 
-  --border: #302c27;
+  --border: #38383d;
 
   /*
-   * --primary 保留原名（全站 111 处引用不动），但语义改成「主文字/描边」，
-   * 不再是霓虹青 —— 这样一处改动就能把整站的颜色褪干净。
+   * --primary 保留变量名（全站 111 处引用不动），语义是「主文字/描边」，
+   * 中性白，不带任何色相。
    */
-  --primary: #e8e3d9;
-  --primary-dim: #9a9388;
+  --primary: #f2f2f4;
+  --primary-dim: #a0a0a8;
 
-  /* 唯一强调色：琥珀 */
-  --accent: #cf8b3d;
-  --accent-dim: #6f4a1d;
+  /* 唯一强调色：信号橙（主按钮、焦点环、当前导航、少量标记） */
+  --accent: #f0762a;
+  --accent-dim: #7a3a12;
 
-  /* 语义色压暗去饱和，别又凑出第二套霓虹 */
-  --success: #86a870;
-  --error: #cf6a5f;
-  --warning: #d4a24c;
-  --info: #7d9cb3;
+  /* 语义色：饱和度压低，别抢橙色的位置 */
+  --success: #5ec26a;
+  --error: #e05a52;
+  --warning: #f0a92a;
+  --info: #5aa2e0;
 }
 
 * {
@@ -74,7 +74,7 @@ body {
 
 ::selection {
   background: var(--accent);
-  color: #17140f;
+  color: #141416;
 }
 
 /* 数字等宽数位，但字体仍是正文的：数据不该被迫用等宽字体 */
