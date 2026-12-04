@@ -40,23 +40,23 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-8">
+    <div className="mx-auto w-full max-w-3xl space-y-8">
       <section className="space-y-3">
         <h3 className="text-sm font-semibold text-[var(--text-dim)] ">设备</h3>
         <div className="space-y-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">连接后自动读卡</span>
-            <input type="checkbox" checked={autoRead} onChange={(e) => patch({ autoRead: e.target.checked })} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={autoRead} onChange={(e) => patch({ autoRead: e.target.checked })} className="accent-[var(--accent)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">提示音</span>
-            <input type="checkbox" checked={soundEnabled} onChange={(e) => patch({ soundEnabled: e.target.checked })} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={soundEnabled} onChange={(e) => patch({ soundEnabled: e.target.checked })} className="accent-[var(--accent)]" />
           </label>
           <div className="border-t border-[var(--border)]" />
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">fchk 时使用历史密钥</span>
-            <input type="checkbox" checked={historyKeys} onChange={(e) => patch({ historyKeys: e.target.checked })} className="accent-[var(--primary)]" />
+            <input type="checkbox" checked={historyKeys} onChange={(e) => patch({ historyKeys: e.target.checked })} className="accent-[var(--accent)]" />
           </label>
         </div>
       </section>
@@ -70,7 +70,7 @@ export function SettingsPage() {
               aria-label="加密引擎"
               value={engine}
               onChange={(e) => changeEngine(e.target.value as CryptoEngine)}
-              className="px-3 py-1.5 rounded-lg bg-[var(--bg-base)] border border-[var(--border)] text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]/50"
+              className="px-3 py-1.5 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]/50"
             >
               <option value="auto">auto（C 优先，失败回落 Rust）</option>
               <option value="c">C · Emscripten（功能全）</option>
