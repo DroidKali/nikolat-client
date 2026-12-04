@@ -206,7 +206,7 @@ export function ReadCardPage() {
   }, [data, tagInfo, exportFormat])
 
   return (
-    <div className="w-full space-y-4">
+    <div className="mx-auto w-full max-w-[1280px] space-y-4">
       {!connected && (
         <div className="flex flex-col items-center py-12 sm:py-20 text-[var(--text-muted)]">
           <CreditCard size={48} strokeWidth={1} />

@@ -106,12 +106,18 @@ dialog::backdrop {
 }
 
 dialog {
+  /* Tailwind 的 preflight 把 margin 清零了，原生 dialog 的居中靠的就是 margin:auto，
+     不显式写回来，弹窗会贴到视口左上角 */
+  margin: auto;
   color: var(--text);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0;
-  max-width: min(28rem, calc(100vw - 2rem));
+  width: min(28rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 4rem);
+  overflow: auto;
   box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.8);
 }
 

@@ -40,7 +40,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="max-w-2xl space-y-8">
+    <div className="mx-auto w-full max-w-2xl space-y-8">
       <section className="space-y-3">
         <h3 className="text-sm font-semibold text-[var(--text-dim)] ">设备</h3>
         <div className="space-y-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">

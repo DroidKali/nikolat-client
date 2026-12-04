@@ -49,7 +49,7 @@ export function DevicePage() {
   }, [device])
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="mx-auto w-full max-w-3xl space-y-6">
       {!webBluetoothSupported && (
         <div className="flex items-start gap-3 p-4 rounded-lg bg-[var(--error)]/10 border border-[var(--error)]/30">
           <AlertTriangle size={18} className="text-[var(--error)] flex-shrink-0 mt-0.5" />

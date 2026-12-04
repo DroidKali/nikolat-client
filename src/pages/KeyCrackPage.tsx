@@ -640,7 +640,7 @@ export function KeyCrackPage() {
   }, [])
 
   return (
-    <div className="w-full space-y-4">
+    <div className="mx-auto w-full max-w-[1280px] space-y-4">
       {!connected && (
         <div className="p-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-sm text-[var(--text-muted)] text-center">
           请先连接设备
