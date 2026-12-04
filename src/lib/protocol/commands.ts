@@ -394,14 +394,21 @@ export function cmdGen1aReadBlocks(
 }
 
 /**
- * 0x51：Gen1a 批量写。载荷 [起始块号, data16 × n]，响应同样是 2 字节成功位图。
+ * 0x51：Gen1a 批量写。
+ *
+ * 载荷：[起始块号, **块数**, data16 × 块数]，响应是 2 字节成功位图。
+ *
+ * 第二个字节是块数，不能省 —— 之前只发了 [起始块号, data…]，设备把 data 的第一个
+ * 字节当成了块数，于是整帧解析失败，回 PAR_ERR（0x60 = 96）。
+ * 对照小程序 requestWRBLMoreNoKeyRequire：`n.push(t, r.length)` 然后才是数据。
  */
 export function cmdGen1aWriteBlocks(
   startBlock: number, datas: Uint8Array[],
 ): { cmd: number; data: Uint8Array } {
-  const data = new Uint8Array(1 + datas.length * 16)
+  const data = new Uint8Array(2 + datas.length * 16)
   data[0] = startBlock
-  datas.forEach((d, i) => data.set(d.slice(0, 16), 1 + i * 16))
+  data[1] = datas.length
+  datas.forEach((d, i) => data.set(d.slice(0, 16), 2 + i * 16))
   return { cmd: CMD.WRITE_GEN1A_N_BLOCK, data }
 }
 
