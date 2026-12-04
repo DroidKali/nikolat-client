@@ -85,7 +85,7 @@ export function HexViewer({ data, editable = false, onEdit, highlightSectorTrail
       )}
 
       <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-        <table className="w-full text-xs font-mono-tight">
+        <table className="w-full text-xs font-mono tnum">
           <thead>
             <tr className="bg-[var(--bg-elevated)] text-[var(--text-muted)]">
               <th scope="col" className="px-2 sm:px-3 py-2 text-left w-10 sm:w-12">Blk</th>

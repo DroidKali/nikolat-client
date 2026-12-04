@@ -29,7 +29,7 @@ function KeyCell({ value, onClick, inProgress }: { value: string | null; onClick
   return (
     <button type="button"
       onClick={onClick}
-      className={`${bg} ${textColor} border rounded px-1 sm:px-1.5 py-0.5 text-[10px] font-mono hover:brightness-125 transition-all w-full min-w-0 text-center truncate`}
+      className={`${bg} ${textColor} border rounded px-1 sm:px-1.5 py-0.5 text-[13px] font-mono hover:brightness-125 transition-all w-full min-w-0 text-center truncate`}
       title={value ?? '还没有恢复出这个密钥'}
       aria-label={value ? `编辑密钥 ${value}` : '这个扇区的密钥还没恢复，点击可手动填写'}
     >

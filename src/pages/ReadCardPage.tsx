@@ -239,7 +239,7 @@ export function ReadCardPage() {
               { label: '扇区', value: tagInfo.sectorCount.toString() },
             ].map(({ label, value }) => (
               <div key={label} className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
-                <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">{label}</div>
+                <div className="text-[13px] text-[var(--text-muted)] ">{label}</div>
                 <div className="text-sm font-semibold text-[var(--primary)] mt-1 font-mono">{value}</div>
               </div>
             ))}
@@ -255,7 +255,7 @@ export function ReadCardPage() {
             <button type="button"
               onClick={() => { handleRead() }}
               disabled={reading}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/30 hover:bg-[var(--primary)]/20 transition-colors text-sm disabled:opacity-50"
+              className="flex items-center gap-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[#17140f] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {reading ? <CreditCard size={16} className="animate-pulse" /> : <Play size={16} />}
               {reading ? `${progress}%` : '全部读取'}

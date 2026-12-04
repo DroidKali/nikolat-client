@@ -805,7 +805,7 @@ export function WriteCardPage() {
         <button type="button"
           onClick={() => (lfMode ? void handleWrite() : setConfirmOpen(true))}
           disabled={!connected || status === 'writing' || status === 'verifying' || !canWrite}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-2 rounded-md bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[#17140f] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Upload size={16} />
           写入

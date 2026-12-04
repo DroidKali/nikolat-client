@@ -74,24 +74,22 @@ export function DevicePage() {
       )}
 
       {connected && (
-        <div className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--primary)]/30 glow-pulse">
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-[var(--primary)]/15 flex items-center justify-center">
-                <Bluetooth size={20} className="text-[var(--primary)]" />
-              </div>
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Bluetooth size={18} strokeWidth={1.75} className="mt-0.5 text-[var(--accent)]" aria-hidden="true" />
               <div>
-                <div className="text-sm font-semibold text-[var(--primary)]">{deviceName}</div>
-                <div className="text-xs text-[var(--text-muted)] mt-0.5 flex items-center gap-3">
-                  <span>{device?.deviceType ?? '未知'}</span>
-                  {firmwareVersion && <span>v{firmwareVersion}</span>}
-                  {device?.serial && <span>SN: {device.serial.substring(0, 8)}...</span>}
+                <div className="text-base font-semibold text-[var(--text)]">{deviceName}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-muted)]">
+                  <span>{device?.deviceType ?? '未知型号'}</span>
+                  {firmwareVersion && <span>固件 v{firmwareVersion}</span>}
+                  {device?.serial && <span className="tnum">{device.serial.substring(0, 8)}</span>}
                 </div>
               </div>
             </div>
             <button type="button"
               onClick={() => { disconnect() }}
-              className="px-3 py-1.5 text-xs rounded-lg bg-[var(--error)]/10 text-[var(--error)] border border-[var(--error)]/30 hover:bg-[var(--error)]/20 transition-colors"
+              className="rounded-md border border-[var(--border)] px-3 py-1.5 text-[13px] text-[var(--text-dim)] transition-colors hover:border-[var(--error)]/50 hover:text-[var(--error)]"
             >
               断开
             </button>
@@ -115,7 +113,7 @@ export function DevicePage() {
               { label: '扇区', value: tagInfo.sectorCount.toString() },
             ].map(({ label, value }) => (
               <div key={label}>
-                <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">{label}</div>
+                <div className="text-[13px] text-[var(--text-muted)] ">{label}</div>
                 <div className="text-sm font-semibold text-[var(--primary)] mt-0.5 font-mono">{value}</div>
               </div>
             ))}
@@ -155,8 +153,8 @@ export function DevicePage() {
           </div>
           {lfId && (
             <div className="mt-3 p-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)]">
-              <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">EM4100 ID</div>
-              <div className="text-lg font-semibold text-[var(--accent)] mt-1 font-mono tracking-wider">{lfId}</div>
+              <div className="text-[13px] text-[var(--text-muted)] ">EM4100 ID</div>
+              <div className="text-lg font-semibold text-[var(--accent)] mt-1 font-mono ">{lfId}</div>
             </div>
           )}
           {lfError && (
@@ -169,17 +167,17 @@ export function DevicePage() {
         <button type="button"
           onClick={() => { connect().catch(() => {}) }}
           disabled={connecting || !webBluetoothSupported}
-          className="w-full py-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--primary)]/50 hover:bg-[var(--bg-elevated)] transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[#17140f] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {connecting ? (
             <>
-              <Loader2 size={16} className="text-[var(--primary)] animate-spin" />
-              <span className="text-[var(--primary)]">连接中...</span>
+              <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              连接中...
             </>
           ) : (
             <>
-              <Bluetooth size={16} className="text-[var(--text-dim)]" />
-              <span className="text-[var(--text-dim)]">连接设备</span>
+              <Bluetooth size={16} strokeWidth={2} aria-hidden="true" />
+              连接设备
             </>
           )}
         </button>

@@ -42,7 +42,7 @@ export function SettingsPage() {
   return (
     <div className="max-w-2xl mx-auto space-y-8">
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">设备</h3>
+        <h3 className="text-sm font-semibold text-[var(--text-dim)] ">设备</h3>
         <div className="space-y-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
           <label className="flex items-center justify-between p-4 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors">
             <span className="text-sm">连接后自动读卡</span>
@@ -62,7 +62,7 @@ export function SettingsPage() {
       </section>
 
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">加密引擎</h3>
+        <h3 className="text-sm font-semibold text-[var(--text-dim)] ">加密引擎</h3>
         <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] space-y-3">
           <div className="flex items-center justify-between gap-4">
             <span className="text-sm">WASM 实现</span>
@@ -92,7 +92,7 @@ export function SettingsPage() {
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">
+          <h3 className="text-sm font-semibold text-[var(--text-dim)] ">
             密钥字典 ({keys.length})
           </h3>
           <button type="button"
@@ -145,7 +145,7 @@ export function SettingsPage() {
       </section>
 
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-[var(--text-dim)] uppercase tracking-wider">关于</h3>
+        <h3 className="text-sm font-semibold text-[var(--text-dim)] ">关于</h3>
         <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] text-sm text-[var(--text-muted)] space-y-1">
           <div><span className="text-[var(--text-dim)]">NikolaT RE</span> · Web NFC 工具</div>
           <div>加密: WASM (crapto1, darkside, nested, static nested)</div>

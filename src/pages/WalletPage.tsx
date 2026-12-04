@@ -187,12 +187,12 @@ export function WalletPage() {
                 <div className="text-sm font-semibold truncate">{d.name}</div>
               )}
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-[10px] font-mono text-[var(--text-muted)]">{d.uid}</span>
-                <span className="text-[10px] px-1 py-px rounded bg-[var(--accent)]/15 text-[var(--accent)]">
+                <span className="text-[13px] font-mono text-[var(--text-muted)]">{d.uid}</span>
+                <span className="text-[13px] px-1 py-px rounded bg-[var(--accent)]/15 text-[var(--accent)]">
                   {tagTypeLabels[d.tagType]}
                 </span>
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{formatDate(d.updatedAt)}</div>
+              <div className="text-[13px] text-[var(--text-muted)] mt-0.5">{formatDate(d.updatedAt)}</div>
             </div>
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 sm:transition-opacity">
               <button type="button"
