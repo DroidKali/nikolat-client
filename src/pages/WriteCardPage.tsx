@@ -355,8 +355,22 @@ export function WriteCardPage() {
           if (!unlocked) throw new Error('Gen1A 解锁失败，非魔术卡？')
           // 0x51 批量写（一次 16 块），响应带 2 字节位图 —— 逐块 0x50 要 N 次往返，
           // 而且拿不到"哪一块没写进去"的逐块结果。
+          // 必须按「连续块号」切批：dump 里可能缺块，整段平铺会把后面的数据写错位。
           setProgress(10)
-          const failed = await device.gen1aWriteAll(0, rawOps.map(o => o.data))
+          const failed: number[] = []
+          for (let i = 0; i < rawOps.length;) {
+            let j = i + 1
+            while (
+              j < rawOps.length &&
+              j - i < 16 &&
+              rawOps[j].block === rawOps[j - 1].block + 1
+            ) j++
+            const batch = rawOps.slice(i, j)
+            const bad = await device.gen1aWriteAll(batch[0].block, batch.map(o => o.data))
+            failed.push(...bad)
+            setProgress(10 + Math.round((j / rawOps.length) * 90))
+            i = j
+          }
           setProgress(100)
           if (failed.length > 0) {
             throw new Error(`Gen1A 写入有 ${failed.length} 块失败：${failed.slice(0, 8).join(', ')}`)

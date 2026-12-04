@@ -3,6 +3,7 @@ import {
   cmd14aScan, cmdGetATS, cmdGetFirmwareVersion, cmdGetFactoryOTP,
   cmdGetDeviceName, cmdSizeCheck,
   cmdMf1ReadBlock, cmdMf1WriteBlock, cmdGen1aDetect, cmdMf1WriteSector,
+  cmdReadMfNBlock,
   cmdFCheckOneSector, cmdFCheckAllSectors,
   cmdNestedDistDetect, cmdNestedNtCollect,
   cmdStaticNestedNtCollect, cmdDarksideRecovery,
